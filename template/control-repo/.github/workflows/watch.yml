@@ -31,5 +31,6 @@ jobs:
       max_rounds: ${{ fromJSON(vars.AIQ_MAX_FIX_ROUNDS || '3') }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
+      projects: ${{ vars.AIQ_PROJECTS }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
       dry_run: ${{ inputs.dry_run || false }}

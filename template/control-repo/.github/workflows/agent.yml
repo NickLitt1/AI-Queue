@@ -8,7 +8,8 @@
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
 # reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
-# (board; empty = no board), AIQ_PROJECT_FIELD (default Agent).
+# (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
+# AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
 # the runner host's login.
 name: agent
@@ -69,7 +70,8 @@ jobs:
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       runner_labels: ${{ vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
-      project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
+      # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.
+      project_number: ${{ fromJSON(vars.AIQ_PROJECTS || '{}')[inputs.repo] || vars.AIQ_PROJECT_NUMBER }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
     secrets:
       app_id: ${{ secrets.AIQ_APP_ID }}
