@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Creates your private AI-Queue control repo from template/control-repo and sets its variables.
 #
-#   new-control-repo.sh --repo OWNER/NAME [--allowed "o/a,o/b"] [--project-owner LOGIN --project-number N]
-#                       [--runner-labels '["claude-agent"]'] [--dry-run]
+#   new-control-repo.sh --repo OWNER/NAME [--allowed "o/a,o/b"] [--runner-labels '["claude-agent"]']
+#                       [--board [--board-title "AI Queue"] | --project-owner LOGIN --project-number N]
+#                       [--dry-run]
+#
+# --board sets up the Projects board (bin/setup-board.mjs): it creates a private project titled
+# --board-title (default "AI Queue") under OWNER, or reuses one with that title, or uses
+# --project-number when given; makes sure the Agent field has every column; links it to the repo.
+# Needs the gh `project` scope. --project-owner defaults to OWNER.
 #
 # The repo is created PRIVATE. If it already exists, it must be private: the script then only
 # updates the template files (in one commit) and the variables.
@@ -11,7 +17,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 TEMPLATE="$(dirname "$HERE")/template/control-repo"
 
-REPO="" ALLOWED="" P_OWNER="" P_NUMBER="" LABELS="" DRY=0
+REPO="" ALLOWED="" P_OWNER="" P_NUMBER="" LABELS="" DRY=0 BOARD=0 BOARD_TITLE="AI Queue"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) REPO="$2"; shift 2 ;;
@@ -19,6 +25,8 @@ while [[ $# -gt 0 ]]; do
     --project-owner) P_OWNER="$2"; shift 2 ;;
     --project-number) P_NUMBER="$2"; shift 2 ;;
     --runner-labels) LABELS="$2"; shift 2 ;;
+    --board) BOARD=1; shift ;;
+    --board-title) BOARD_TITLE="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "new-control-repo: unknown argument $1" >&2; exit 2 ;;
@@ -26,7 +34,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "new-control-repo: --repo OWNER/NAME required" >&2; exit 2; }
 [[ -z "$P_NUMBER" || "$P_NUMBER" =~ ^[0-9]+$ ]] || { echo "new-control-repo: --project-number must be a number" >&2; exit 2; }
-[[ -z "$P_OWNER" || -n "$P_NUMBER" ]] || { echo "new-control-repo: --project-owner needs --project-number" >&2; exit 2; }
+[[ -z "$P_OWNER" || -n "$P_NUMBER" || $BOARD == 1 ]] || { echo "new-control-repo: --project-owner needs --project-number (or --board)" >&2; exit 2; }
+[[ $BOARD == 0 || -n "$P_OWNER" ]] || P_OWNER="${REPO%%/*}"
 [[ -d "$TEMPLATE" ]] || { echo "new-control-repo: template not found at $TEMPLATE" >&2; exit 2; }
 
 exists=0
@@ -40,9 +49,17 @@ fi
 
 echo "new-control-repo: $REPO ($([[ $exists == 1 ]] && echo "exists, private: update" || echo "create private"))"
 echo "  allowed repos: ${ALLOWED:-any}"
-echo "  board: ${P_OWNER:+$P_OWNER/#$P_NUMBER}${P_OWNER:-none}"
+if [[ $BOARD == 1 ]]; then echo "  board: set up ${P_NUMBER:+#$P_NUMBER}${P_NUMBER:-\"$BOARD_TITLE\"} under $P_OWNER"
+else echo "  board: ${P_OWNER:+$P_OWNER/#$P_NUMBER}${P_OWNER:-none}"; fi
 echo "  runner labels: ${LABELS:-default [\"claude-agent\"]}"
-if [[ $DRY == 1 ]]; then echo "new-control-repo: dry run, nothing changed"; exit 0; fi
+BOARD_ARGS=()
+if [[ -n "$P_NUMBER" ]]; then BOARD_ARGS=(--number "$P_NUMBER"); else BOARD_ARGS=(--create "$BOARD_TITLE"); fi
+if [[ $DRY == 1 ]]; then
+  if [[ $BOARD == 1 ]]; then
+    node "$HERE/setup-board.mjs" --owner "$P_OWNER" "${BOARD_ARGS[@]}" --link-repo "$REPO" --dry-run | sed '$d'
+  fi
+  echo "new-control-repo: dry run, nothing changed"; exit 0
+fi
 
 if [[ $exists == 0 ]]; then
   gh repo create "$REPO" --private --description "Private AI-Queue control repo: agent runs, logs and runners" >/dev/null
@@ -65,6 +82,12 @@ else
   echo "new-control-repo: template pushed"
 fi
 
+if [[ $BOARD == 1 ]]; then
+  board_out="$(node "$HERE/setup-board.mjs" --owner "$P_OWNER" "${BOARD_ARGS[@]}" --link-repo "$REPO")" || exit 1
+  printf '%s\n' "$board_out" | sed '$d'
+  P_NUMBER="$(printf '%s\n' "$board_out" | tail -1)"
+fi
+
 setvar() { # name value; an empty value deletes the variable
   if [[ -n "$2" ]]; then gh variable set "$1" -R "$REPO" --body "$2" >/dev/null
   else gh variable delete "$1" -R "$REPO" >/dev/null 2>&1 || true; fi
@@ -79,7 +102,7 @@ new-control-repo: done. Next:
   1. A runner (on the machine whose Claude and git logins the agent should use):
        runner/install-runner.sh --repo $REPO --name <host>-agent-1 \\
          --path-prepend "\$HOME/.local/bin:\$(dirname "\$(command -v node)")"
-  2. Optional board field: see docs/pilot.md ("Board field").
+  2. Board: $([[ -n "$P_NUMBER" ]] && echo "$P_OWNER #$P_NUMBER is set; add a Board view grouped by Agent once in the browser. The runner host's gh needs the project scope (gh auth refresh -s project) to move items." || echo "none. Re-run with --board to set one up.")
   3. Optional GitHub App: secrets AIQ_APP_ID and AIQ_APP_PRIVATE_KEY on $REPO.
   4. gh workflow run agent.yml -R $REPO -f repo=owner/name -f issue=N
 EOF

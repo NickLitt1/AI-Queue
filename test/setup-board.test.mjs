@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(path.dirname(here), "bin/setup-board.mjs");
+
+function run(projects, ...args) {
+  const state = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aiq-sb-")), "s.json");
+  fs.writeFileSync(state, JSON.stringify({ projects, calls: [] }));
+  const r = spawnSync("node", [script, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, FAKE_GH_STATE: state, AIQ_GH: `node ${path.join(here, "fake-gh.mjs")}` },
+  });
+  return { ...r, state: JSON.parse(fs.readFileSync(state, "utf8")) };
+}
+
+test("--create makes the project and the Agent field, links the repo, prints the number last", () => {
+  const r = run([], "--owner", "o", "--create", "AI Queue", "--link-repo", "o/ops");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split("\n").at(-1), "7");
+  const field = r.state.projects[0].fields[0];
+  assert.equal(field.name, "Agent");
+  assert.deepEqual(field.options.map((o) => o.name), ["Ready", "Running", "In review", "Needs human", "Done", "Failed"]);
+  assert.ok(r.state.calls.some((c) => c.startsWith("project link 7")));
+});
+
+test("--create reuses an open project with the same title and doesn't re-add the field", () => {
+  const cols = ["Ready", "Running", "In review", "Needs human", "Done", "Failed"].map((name) => ({ name }));
+  const r = run([{ number: 3, title: "AI Queue", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: cols }] }], "--owner", "o", "--create", "AI Queue");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split("\n").at(-1), "3");
+  assert.ok(!r.state.calls.some((c) => c.startsWith("project create") || c.startsWith("project field-create")));
+});
+
+test("an existing field missing columns is reported, never rewritten", () => {
+  const r = run([{ number: 2, title: "x", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: [{ name: "Done" }] }] }], "--owner", "o", "--number", "2");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /lacks: Ready, Running, In review, Needs human, Failed/);
+  assert.ok(!r.state.calls.some((c) => c.startsWith("project field-create")));
+});
+
+test("a non-single-select field with the name fails", () => {
+  const r = run([{ number: 2, title: "x", closed: false, fields: [{ name: "Agent", type: "ProjectV2Field" }] }], "--owner", "o", "--number", "2");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not single-select/);
+});
+
+test("needs exactly one of --number / --create", () => {
+  assert.equal(run([], "--owner", "o").status, 1);
+  assert.equal(run([], "--owner", "o", "--number", "1", "--create", "t").status, 1);
+});
