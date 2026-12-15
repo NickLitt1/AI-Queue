@@ -72,6 +72,19 @@ At the end of every job, pass or fail, `bin/cleanup.sh` removes what the job mad
 dependency-cache entries and this runner's agent sessions unused for `cache_days` (default 14). The
 caches themselves stay.
 
+## Repo-owned behaviour: skills, rules, setup
+
+A target repo can shape its jobs without changing AI-Queue:
+
+- `skill`: `-f skill=ship -f issue=123` (or `-f pr=45`) runs `.claude/skills/<skill>/SKILL.md` from
+  the target repo, as if invoked as `/<skill> 123`. The run launches lean (no slash commands), so the
+  prompt tells the agent to read the skill file. `prompt` becomes an extra note.
+- `.github/ai-queue/preamble.md`: the repo's own rules, added after AI-Queue's preamble.
+- `.github/ai-queue/setup.sh`: replaces the built-in npm cache step (its last line may say
+  `restored`, `installed` or `none`).
+- `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
+  (`gh run list -w agent.yml --json displayTitle`).
+
 ## CI wake: agents find out when their PR fails
 
 A run that ends with a PR link labels that PR `ai-queue` and posts an origin marker comment (which
