@@ -65,11 +65,11 @@ fi
   printf '\n# This run\n\n'
   printf -- '- Repository: %s (this checkout)\n' "${AIQ_TARGET_REPO:-${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null || pwd)}}"
   # shellcheck disable=SC2016  # the backticks are literal Markdown
-  [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Issue: %s (read it with `gh issue view <n> --json title,body,labels,comments`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"
+  if [[ -n "${AIQ_ISSUE_URL:-}" ]]; then printf -- '- Issue: %s (read it with `gh issue view <n> --json title,body,labels,comments`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"; fi
   # shellcheck disable=SC2016  # the backticks are literal Markdown
-  [[ -n "${AIQ_PR_URL:-}" ]] && printf -- '- Pull request: %s (read it with `gh pr view <n> --json title,body,comments,headRefName`)\n' "$AIQ_PR_URL"
-  [[ -n "${AIQ_JOB_ID:-}" ]] && printf -- '- Job id: %s\n' "$AIQ_JOB_ID"
-  [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
+  if [[ -n "${AIQ_PR_URL:-}" ]]; then printf -- '- Pull request: %s (read it with `gh pr view <n> --json title,body,comments,headRefName`)\n' "$AIQ_PR_URL"; fi
+  if [[ -n "${AIQ_JOB_ID:-}" ]]; then printf -- '- Job id: %s\n' "$AIQ_JOB_ID"; fi
+  if [[ -n "${AIQ_RUN_URL:-}" ]]; then printf -- '- This run: %s\n' "$AIQ_RUN_URL"; fi
   case "${AIQ_DEPS_STATE:-}" in
     restored|installed)
       # shellcheck disable=SC2016  # the backticks are literal Markdown
@@ -81,7 +81,7 @@ fi
     # Skills aren't loaded as slash commands in this run (lean launch): the agent reads the file.
     # shellcheck disable=SC2016  # the backticks are literal Markdown
     printf 'Run the `%s` skill on %s, as if invoked as `/%s %s`: read `.claude/skills/%s/SKILL.md` and follow it exactly. Where it says to run another skill, read that skill'"'"'s SKILL.md the same way.\n' "$AIQ_SKILL" "$target" "$AIQ_SKILL" "$arg" "$AIQ_SKILL"
-    [[ -n "${AIQ_PROMPT:-}" ]] && printf '\nNote from the requester:\n\n%s\n' "$AIQ_PROMPT"
+    if [[ -n "${AIQ_PROMPT:-}" ]]; then printf '\nNote from the requester:\n\n%s\n' "$AIQ_PROMPT"; fi
   elif [[ -n "${AIQ_PROMPT:-}" ]]; then
     printf '%s\n' "$AIQ_PROMPT"
   elif [[ -n "${AIQ_PR_URL:-}" ]]; then
@@ -89,7 +89,7 @@ fi
   else
     printf 'Work the issue above: read it and its comments, implement it on a new branch, run the checks the repo documents, and open a pull request that links the issue.\n'
   fi
-} > "$PROMPT_FILE" || exit 2
+} > "$PROMPT_FILE" || { echo "::error title=run-agent::building the prompt failed (see the lines above)"; exit 2; }
 
 # --- launch -----------------------------------------------------------------
 # Lean launch: no MCP servers or connectors, no skills, and tools an unattended job never uses denied,
