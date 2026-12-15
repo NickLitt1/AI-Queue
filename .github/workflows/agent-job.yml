@@ -44,6 +44,10 @@ on:
       model:
         type: string
         default: sonnet
+      ready_labels:
+        description: 'JSON runner labels for the tiny "Board: Ready" job that runs as soon as the run is queued, so work waiting for a slot (pace, busy runners) shows in Ready. Use an always-on light runner, e.g. ["aiq-control"]. Empty = skip it.'
+        type: string
+        default: ""
       runner_labels:
         description: 'JSON array of runner labels, e.g. ["claude-agent"]. Use a label no other workflow uses.'
         type: string
@@ -121,7 +125,47 @@ permissions:
   contents: read
 
 jobs:
+  # Puts the work item in Ready as soon as the run exists, on a light always-on runner. The agent
+  # job may then wait (the governor stopped runners for pace, or all are busy); the board shows it
+  # waiting instead of not at all.
+  queued:
+    name: "Board: Ready"
+    if: inputs.ready_labels != '' && inputs.project_owner != '' && (inputs.issue != '' || inputs.pr != '')
+    runs-on: ${{ fromJSON(inputs.ready_labels) }}
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      AIQ_GH: ${{ inputs.gh_command }}
+      TARGET_REPO: ${{ inputs.repo || github.repository }}
+      ISSUE: ${{ inputs.issue }}
+      PR: ${{ inputs.pr }}
+    steps:
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ inputs.ai_queue_ref || job.workflow_sha || 'main' }}
+          path: aiq
+          sparse-checkout: |
+            bin
+            lib
+          persist-credentials: false
+      - name: "Board: Ready"
+        env:
+          OWNER: ${{ inputs.project_owner }}
+          NUMBER: ${{ inputs.project_number }}
+          FIELD: ${{ inputs.project_field }}
+        run: |
+          [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
+          if [[ "$ISSUE" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE"
+          elif [[ "$PR" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR"
+          else echo "::error::issue/pr must be a number"; exit 1; fi
+          node aiq/bin/board.mjs --owner "$OWNER" --project "$NUMBER" --url "$url" --field "$FIELD" --value Ready
+
   agent:
+    needs: queued
+    # Runs whether the Ready job ran, failed or was skipped; only a cancelled run stops it.
+    if: ${{ !cancelled() }}
     name: "${{ inputs.skill || 'agent' }} ${{ inputs.pr && format('PR #{0}', inputs.pr) || inputs.issue && format('#{0}', inputs.issue) || 'task' }}"
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}

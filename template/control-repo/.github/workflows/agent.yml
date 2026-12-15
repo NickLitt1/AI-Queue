@@ -69,6 +69,7 @@ jobs:
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       runner_labels: ${{ vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+      ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.
       project_number: ${{ fromJSON(vars.AIQ_PROJECTS || '{}')[inputs.repo] || vars.AIQ_PROJECT_NUMBER }}
