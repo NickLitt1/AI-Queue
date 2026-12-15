@@ -89,6 +89,10 @@ jobs:
 
 Dispatch: `gh workflow run agent.yml -R <owner>/<repo> -f issue=123`.
 
+The scripts are fetched at the same commit as the workflow, so pinning `@v1` (or a SHA) in `uses:`
+pins both. `ai_queue_ref` is an optional override (empty by default); set it only to run scripts
+from a different ref than the workflow.
+
 ## Not in the pilot yet
 
 - **Dispatcher** (Ready → run in priority order when a runner is idle). Runs are dispatched by hand.

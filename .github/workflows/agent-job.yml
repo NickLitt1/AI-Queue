@@ -69,9 +69,9 @@ on:
         type: string
         default: gh
       ai_queue_ref:
-        description: "Ref of NickLitt1/AI-Queue whose scripts run (keep in step with the @ref you call)."
+        description: "Override: ref of NickLitt1/AI-Queue whose scripts run. Empty (default) = the commit this workflow was loaded from, i.e. the caller's @ref."
         type: string
-        default: main
+        default: ""
       artifact_retention_days:
         type: number
         default: 30
@@ -172,7 +172,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NickLitt1/AI-Queue
-          ref: ${{ inputs.ai_queue_ref }}
+          ref: ${{ inputs.ai_queue_ref || job.workflow_sha || 'main' }}
           path: aiq
           persist-credentials: false
 
