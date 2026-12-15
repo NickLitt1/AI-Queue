@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { decideStatus, formatEvent, guard, parseResultLine, redact, fmtDuration } from "../lib/stream-format.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.dirname(here);
+
+test("redact masks token shapes and URL passwords", () => {
+  assert.equal(redact("x ghp_abcdefghijklmnopqrstuvwxyz0123456789 y"), "x [REDACTED:github-token] y");
+  assert.equal(redact("github_pat_11ABCDEFG0123456789_abcdefghijklmnop"), "[REDACTED:github-token]");
+  assert.equal(redact("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"), "[REDACTED:api-key]");
+  assert.equal(redact("postgresql://app:s3cret@ep-x.db.example/db"), "postgresql://app:[REDACTED]@ep-x.db.example/db");
+  assert.equal(redact("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"), "Authorization: Bearer [REDACTED]");
+  assert.equal(redact("https://github.com/o/r/pull/1"), "https://github.com/o/r/pull/1");
+});
+
+test("guard: no printed line can start a workflow command", () => {
+  for (const line of guard("::add-mask::x\n  ::stop-commands::y\nok").split("\n")) {
+    assert.ok(!line.trimStart().startsWith("::"), line);
+  }
+});
+
+test("tool results are capped and guarded", () => {
+  const ev = { type: "user", message: { content: [{ type: "tool_result", content: Array.from({ length: 10 }, (_, i) => `l${i}`).join("\n") }] } };
+  const out = formatEvent(ev, { maxResultLines: 3 }).split("\n");
+  assert.equal(out.length, 4);
+  assert.match(out[3], /7 more line/);
+  assert.ok(out.every((l) => !l.startsWith("::") && !l.startsWith(" ")));
+});
+
+test("parseResultLine takes the last RESULT line and the needs-human marker", () => {
+  assert.equal(parseResultLine("no result"), null);
+  const r = parseResultLine("RESULT: FAIL first\n**RESULT: BLOCKED prod write needs-human=prod-write**");
+  assert.equal(r.verdict, "BLOCKED");
+  assert.equal(r.needsHuman, "prod-write");
+  assert.equal(parseResultLine("RESULT: BLOCKED x needs-Nick=go").needsHuman, "go");
+});
+
+test("decideStatus maps verdicts to board columns", () => {
+  const ok = (result) => ({ type: "result", subtype: "success", is_error: false, result });
+  assert.equal(decideStatus({ agentExit: 0, resultEvent: ok("RESULT: PASS done") }).status, "Done");
+  assert.equal(decideStatus({ agentExit: 0, resultEvent: ok("RESULT: PARKED #1") }).status, "In review");
+  assert.equal(decideStatus({ agentExit: 0, resultEvent: ok("RESULT: PARTIAL tests") }).status, "Needs human");
+  assert.equal(decideStatus({ agentExit: 0, resultEvent: ok("bye") }).status, "Needs human");
+  assert.equal(decideStatus({ agentExit: 0, resultEvent: ok("RESULT: PASS x needs-human=go") }).status, "Needs human");
+  assert.equal(decideStatus({ agentExit: 1, resultEvent: null }).status, "Failed");
+  assert.equal(decideStatus({ agentExit: 1, resultEvent: { type: "result", subtype: "error_max_turns", is_error: true } }).status, "Failed");
+});
+
+test("fmtDuration", () => {
+  assert.equal(fmtDuration(5000), "5s");
+  assert.equal(fmtDuration(83000), "1m23s");
+  assert.equal(fmtDuration(3_720_000), "1h02m");
+});
+
+test("format-stream + finish end to end on a fixture", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-"));
+  const jsonl = path.join(dir, "t.jsonl");
+  const result = path.join(dir, "r.json");
+  const fmt = spawnSync("node", [path.join(root, "bin/format-stream.mjs"), "--jsonl", jsonl, "--result", result], {
+    input: fs.readFileSync(path.join(here, "fixture-stream.jsonl")),
+    encoding: "utf8",
+  });
+  assert.equal(fmt.status, 0, fmt.stderr);
+  assert.match(fmt.stdout, /▶ Bash: git status/);
+  assert.doesNotMatch(fmt.stdout, /ghp_/);
+  assert.doesNotMatch(fs.readFileSync(jsonl, "utf8"), /ghp_/);
+  assert.ok(fmt.stdout.split("\n").every((l) => !l.trimStart().startsWith("::")));
+
+  const out = path.join(dir, "out");
+  const sum = path.join(dir, "sum.md");
+  const fin = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "0", "--result", result], {
+    env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: sum },
+    encoding: "utf8",
+  });
+  assert.equal(fin.status, 0, fin.stderr);
+  const outputs = fs.readFileSync(out, "utf8");
+  assert.match(outputs, /^status=Done$/m);
+  assert.match(outputs, /^verdict=PASS$/m);
+  assert.match(fs.readFileSync(sum, "utf8"), /Agent run: Done/);
+});
+
+test("finish: no result file -> Failed; cancelled -> Failed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-"));
+  const out = path.join(dir, "out");
+  const fin = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "143", "--result", path.join(dir, "missing.json"), "--outcome", "cancelled"], {
+    env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: path.join(dir, "s.md") },
+    encoding: "utf8",
+  });
+  assert.equal(fin.status, 0);
+  assert.match(fs.readFileSync(out, "utf8"), /^status=Failed$/m);
+});

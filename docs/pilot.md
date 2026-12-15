@@ -1,0 +1,104 @@
+# Pilot: agent jobs on self-hosted Actions runners
+
+Tracking issue: #1. The pilot runs next to the existing queue for about a week, on a small set of items,
+to decide whether the board + runners design replaces it.
+
+## What it is
+
+- **`.github/workflows/agent-job.yml`**, a reusable workflow. A private repo calls it; it runs one
+  Claude Code job on a runner labelled `claude-agent`, in a fresh checkout of the calling repo.
+- **Live log**: the job log shows the agent's messages, each tool call (`▶ Bash: …`) and the first 60
+  lines of each tool result, redacted. It streams while the job runs and stays in run history.
+- **Full transcript**: the `transcript` artifact holds the whole redacted stream-json, the prompt and
+  the final result event (30 days by default).
+- **Job summary**: board column, the `RESULT:` line, turns, duration, cost and session id.
+- **Board**: if `project_owner` / `project_number` are set, the run sets a single-select field
+  (default `Agent`) to `Running` at the start and to the final column at the end.
+
+| Agent ended with | Column |
+|---|---|
+| `RESULT: PASS …` | Done |
+| `RESULT: PARKED …` | In review |
+| `RESULT: PARTIAL / FAIL / BLOCKED …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
+| error, max turns, timeout, cancel | Failed |
+
+The pilot uses its own field, not the board's `Status`, so it can't fight with anything that already
+writes `Status`.
+
+## Setup
+
+### 1. Board field
+
+On the project, add a single-select field `Agent` with the options
+`Ready, Running, In review, Needs human, Done, Failed`:
+
+```sh
+gh project field-create <number> --owner <owner> --name Agent --data-type SINGLE_SELECT \
+  --single-select-options "Ready,Running,In review,Needs human,Done,Failed"
+```
+
+The token the job uses for board calls needs project access. The runner host's `gh` login needs the
+`project` scope (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper (e.g. a GitHub
+App bot) that has it.
+
+### 2. Runner
+
+On the host that will run agents, logged in as the user whose Claude Code login and git credentials
+the agent should use:
+
+```sh
+runner/install-runner.sh --repo <owner>/<private-repo> --name <host>-agent-1 \
+  --labels claude-agent --path-prepend "$HOME/.local/bin:$(dirname "$(command -v node)")"
+```
+
+- The script refuses public repos, and registers with `--no-default-labels`, so no other workflow
+  (`runs-on: self-hosted`, `linux`, …) can land on the runner.
+- One runner is one slot. Add slots with more `--name`s. Take a slot away by stopping its unit
+  (cancels a running job), or drain it by removing its label (the current job finishes first).
+- The agent pushes with the host's git credentials, not the run's `GITHUB_TOKEN` (PRs opened with
+  `GITHUB_TOKEN` don't trigger CI).
+
+### 3. Caller in the private repo
+
+`.github/workflows/agent.yml` on the default branch (manual dispatch needs it there):
+
+```yaml
+name: agent
+on:
+  workflow_dispatch:
+    inputs:
+      issue: { description: "Issue number", required: false, type: string }
+      prompt: { description: "Task (empty = work the issue)", required: false, type: string }
+      model: { required: false, type: choice, options: [sonnet, opus, haiku], default: sonnet }
+permissions:
+  contents: read
+jobs:
+  agent:
+    uses: NickLitt1/AI-Queue/.github/workflows/agent-job.yml@main
+    with:
+      issue: ${{ inputs.issue }}
+      prompt: ${{ inputs.prompt }}
+      model: ${{ inputs.model }}
+      project_owner: <owner>
+      project_number: "<number>"
+```
+
+Dispatch: `gh workflow run agent.yml -R <owner>/<repo> -f issue=123`.
+
+## Not in the pilot yet
+
+- **Dispatcher** (Ready → run in priority order when a runner is idle). Runs are dispatched by hand.
+  Don't queue many runs at once: a run waiting for a runner fails after about a day.
+- **Pacing**: nothing checks usage limits before a run starts.
+- **Ending a run to wait for CI**: agents are told to end with `RESULT: PARKED` (→ In review), but
+  nothing wakes them again when CI finishes.
+- **Resume on another runner**: `resume_session` only works on the runner that ran the session.
+- **Grok** runners.
+- **Dependency cache**: each run checks out fresh (`git clean`), so installs aren't reused.
+
+## What to compare at the end
+
+- Did the board and run history match reality, from every device, without "sync" lag?
+- Were transcripts complete and readable when you needed them?
+- Failures caused by the runner setup vs by the agent.
+- Time spent maintaining the pipeline vs the existing queue in the same week.

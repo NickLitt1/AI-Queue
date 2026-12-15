@@ -1,0 +1,11 @@
+{
+  "name": "ai-queue",
+  "private": true,
+  "type": "module",
+  "description": "A generic AI work queue: Projects board + self-hosted Actions runners for Claude/Grok agents",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
