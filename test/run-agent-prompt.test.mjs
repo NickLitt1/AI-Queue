@@ -20,7 +20,7 @@ function prompt(env, files = {}) {
     fs.writeFileSync(path.join(repo, f), body);
   }
   const saved = path.join(dir, "prompt.txt");
-  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\ncat > ${JSON.stringify(saved)}\necho '{"type":"result","subtype":"success","result":"RESULT: PASS ok","num_turns":1,"duration_ms":1}'\n`);
+  fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": ${env.LOGGED_OUT ? "false" : "true"}}'; exit 0; fi\ncat > ${JSON.stringify(saved)}\necho '{"type":"result","subtype":"success","result":"RESULT: PASS ok","num_turns":1,"duration_ms":1}'\n`);
   fs.chmodSync(path.join(bin, "claude"), 0o755);
   const r = spawnSync("bash", [path.join(root, "bin/run-agent.sh")], {
     cwd: repo, encoding: "utf8",
@@ -59,4 +59,11 @@ test("a skill the repo doesn't have, a bad name, or no target is refused before 
 test("a PR with no prompt gets the PR task", () => {
   const { text } = prompt({ AIQ_PR_URL: "https://github.com/o/r/pull/12" });
   assert.match(text, /Work the pull request above/);
+});
+
+test("a host with no Claude login fails fast with exit 3, before any prompt goes to claude", () => {
+  const { r, text } = prompt({ AIQ_PROMPT: "x", LOGGED_OUT: "1", CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" });
+  assert.equal(r.status, 3);
+  assert.equal(text, "");
+  assert.match(r.stdout + r.stderr, /Claude is not logged in/);
 });

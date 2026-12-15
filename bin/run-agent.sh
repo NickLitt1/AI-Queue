@@ -114,6 +114,15 @@ fi
 command -v claude >/dev/null || { echo "run-agent: claude not on PATH ($PATH)" >&2; exit 127; }
 # Without node the formatter dies and claude would run with nobody reading its output.
 command -v node >/dev/null || { echo "run-agent: node not on PATH ($PATH)" >&2; exit 127; }
+# Fail fast, with a reason the summary shows, when this host can't run Claude: an expired login
+# otherwise looks like a 0-second "success" with no RESULT line.
+if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]]; then
+  if ! claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+    echo "::error title=Claude is not logged in on $(hostname)::Run 'claude setup-token' on this host and put CLAUDE_CODE_OAUTH_TOKEN=... in ~/.config/ai-queue/runner.env (mode 600), then restart the runner; or run 'claude auth login'."
+    echo 3 > "$AIQ_OUT_DIR/agent-exit"
+    exit 3
+  fi
+fi
 echo "run-agent: claude $(claude --version 2>/dev/null | head -1) · model $MODEL · mcp ${AIQ_MCP:-0} · skills ${AIQ_SKILLS:-0}${AIQ_RESUME:+ · resume $AIQ_RESUME}"
 
 # The prompt goes in on stdin so issue text never lands in argv (ps, /proc, error messages).

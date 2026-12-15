@@ -98,7 +98,10 @@ Environment=PATH=$RUN_PATH
 # on the same filesystem as the work dir (the dependency cache uses hardlinks).
 Environment=AIQ_CACHE_DIR=$CACHE_DIR
 ${SEEDS:+Environment=AIQ_GIT_SEEDS=$SEEDS
-}Restart=always
+}# Optional secrets for jobs, e.g. CLAUDE_CODE_OAUTH_TOKEN from \`claude setup-token\` (a long-lived
+# login for unattended runs). Keep it mode 600; the '-' means the file may be absent.
+EnvironmentFile=-%h/.config/ai-queue/runner.env
+Restart=always
 RestartSec=10
 # control-group: stopping the unit stops the listener AND the job it runs, so no orphan listener
 # keeps a duplicate session open.
