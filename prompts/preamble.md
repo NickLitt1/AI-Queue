@@ -5,6 +5,7 @@
 - Don't merge pull requests, don't deploy to production, and don't push to the default branch. Open a PR from your own branch instead.
 - Secrets: never print, echo, log or commit tokens, passwords, connection strings or `.env` contents, and never put a secret's value on a command line. Load env files in a subshell with output suppressed and let the program read the variable itself. This run's log and transcript are kept in Actions history.
 - Work in this checkout (the current directory). Create a branch for your changes. Don't touch other checkouts on this machine.
+- Read issues and PRs with `--json`, e.g. `gh issue view <n> --json title,body,labels,comments` or `gh pr view <n> --json title,body,comments`. The plain form can fail on Projects (classic) lookups.
 - Before you exit you MUST print a final line that starts with `RESULT:`:
   - `RESULT: PASS <what you did, with the PR link if any>` when the task is complete;
   - `RESULT: PARKED <PR link>` when your part is done and the PR is waiting on CI or review;

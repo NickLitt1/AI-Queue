@@ -50,7 +50,7 @@ fi
   printf '\n# This run\n\n'
   printf -- '- Repository: %s (this checkout)\n' "${AIQ_TARGET_REPO:-${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null || pwd)}}"
   # shellcheck disable=SC2016  # the backticks are literal Markdown
-  [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Work item: %s (read it with `gh issue view` / `gh pr view`)\n' "$AIQ_ISSUE_URL"
+  [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Work item: %s (read it with `gh issue view <n> --json title,body,labels,comments` / `gh pr view <n> --json ...`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"
   [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
   printf '\n# Task\n\n'
   if [[ -n "${AIQ_PROMPT:-}" ]]; then
