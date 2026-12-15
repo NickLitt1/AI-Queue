@@ -14,8 +14,12 @@
  *     "boards": [{ "owner": "org", "number": 3 }],  // headers to write (optional)
  *     "timezone": "America/New_York",
  *     "state": "~/.local/state/ai-queue/governor.json",           // optional
- *     "manageRunners": false   // optional, default false: see below
+ *     "manageRunners": false,  // optional, default false: see below
+ *     "fleet": { "claude": { "repo": "owner/control", "label": "claude-agent" } }  // optional
  *   }
+ *
+ * "fleet": count an AI's runners for the header from GitHub (every host's runners with that label
+ * on that repo) instead of this host's units, so a header written from one host covers them all.
  *
  * By default the governor only reports: runners stay listening all the time (an idle runner costs
  * no AI usage; a job only runs when something dispatches one), pace is enforced where work is
@@ -29,7 +33,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PAUSED_LABEL, headerText, pausedUnits, plan } from "../lib/governor.mjs";
+import { PAUSED_LABEL, fleetCounts, headerText, pausedUnits, plan } from "../lib/governor.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
 const home = os.homedir();
@@ -140,6 +144,17 @@ for (const [ai, units] of Object.entries(cfg.groups ?? {})) {
   runners[ai] = { installed: units.length, listening: after.filter((u) => u.active).length, busy: after.filter((u) => u.busy).length };
 }
 for (const a of actions) log(`${dryRun ? "would " : ""}${a}`);
+
+for (const [ai, f] of Object.entries(cfg.fleet ?? {})) {
+  try {
+    const r = spawnSync("gh", ["api", "--paginate", `repos/${f.repo}/actions/runners`, "-q", ".runners[]"], { encoding: "utf8", timeout: 30_000 });
+    if (r.status !== 0) throw new Error((r.stderr || "").trim().split("\n").pop());
+    const list = r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    runners[ai] = fleetCounts(list, f.label || "claude-agent");
+  } catch (e) {
+    log(`${ai}: fleet count from ${f.repo} failed (${e.message}); header uses this host's runners`);
+  }
+}
 
 const text = headerText(pace.doc ?? { ais: {} }, runners, { tz, now });
 log(`header: ${text}`);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clock, headerText, pausedUnits, plan } from "../lib/governor.mjs";
+import { clock, fleetCounts, headerText, pausedUnits, plan } from "../lib/governor.mjs";
 
 const u = (name, active, busy = false) => ({ name, active, busy });
 
@@ -42,4 +42,13 @@ test("pausedUnits: only runners stopped on purpose get the label; one that faile
   assert.deepEqual(pausedUnits([s("a", false), s("b", false)], 1), ["b"]);
   assert.deepEqual(pausedUnits([s("a", true), s("b", false)], 2), []);
   assert.deepEqual(pausedUnits([s("a", true), s("b", true)], 0), []);
+});
+
+test("fleetCounts: all hosts' runners with the label; offline ones count as installed only", () => {
+  const r = (status, busy, ...labels) => ({ status, busy, labels: labels.map((name) => ({ name })) });
+  assert.deepEqual(
+    fleetCounts([r("online", true, "claude-agent"), r("online", false, "claude-agent"), r("offline", false, "claude-agent"), r("online", true, "aiq-control")], "claude-agent"),
+    { installed: 3, listening: 2, busy: 1 },
+  );
+  assert.deepEqual(fleetCounts(undefined, "x"), { installed: 0, listening: 0, busy: 0 });
 });

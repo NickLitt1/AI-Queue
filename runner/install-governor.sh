@@ -4,21 +4,25 @@
 #
 #   runner/install-governor.sh --pace 'node /path/pace-cap.mjs' [--pace-cwd DIR] \
 #     --group claude=aiq-runner-host-agent-1,aiq-runner-host-agent-2 [--group grok=...] \
-#     [--board owner/3 ...] [--timezone America/New_York] [--every 3min] [--uninstall]
+#     [--board owner/3 ...] [--fleet claude=owner/control:claude-agent] [--timezone America/New_York] \
+#     [--every 3min] [--uninstall]
 #
+# --fleet: count that AI's runners in the header from GitHub (all hosts' runners with the label on
+# the repo) instead of this host's --group units.
 # --timezone: the zone the header's times are shown in (default: this host's). The pace command's
 # argv is split on spaces. Re-running rewrites the config and keeps the timer.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
 PACE="" PACE_CWD="" TZ_NAME="" EVERY="3min" UNINSTALL=0
-AI_GROUPS=() BOARDS=()
+AI_GROUPS=() BOARDS=() FLEETS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --pace) PACE="$2"; shift 2 ;;
     --pace-cwd) PACE_CWD="$2"; shift 2 ;;
     --group) AI_GROUPS+=("$2"); shift 2 ;;
     --board) BOARDS+=("$2"); shift 2 ;;
+    --fleet) FLEETS+=("$2"); shift 2 ;;
     --timezone) TZ_NAME="$2"; shift 2 ;;
     --every) EVERY="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -41,7 +45,7 @@ GH_DIR="$(dirname "$(command -v gh)")" || { echo "install-governor: gh not on PA
 
 CONFIG="$HOME/.config/ai-queue/governor.json"
 mkdir -p "$(dirname "$CONFIG")"
-PACE="$PACE" PACE_CWD="$PACE_CWD" TZ_NAME="$TZ_NAME" "$NODE" - "$CONFIG" "${AI_GROUPS[@]/#/g:}" "${BOARDS[@]/#/b:}" <<'JS'
+PACE="$PACE" PACE_CWD="$PACE_CWD" TZ_NAME="$TZ_NAME" "$NODE" - "$CONFIG" "${AI_GROUPS[@]/#/g:}" "${BOARDS[@]/#/b:}" "${FLEETS[@]/#/f:}" <<'JS'
 const fs = require("fs");
 const [file, ...rest] = process.argv.slice(2);
 const tz = process.env.TZ_NAME || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -57,6 +61,10 @@ for (const a of rest) {
     const m = a.slice(2).match(/^([A-Za-z0-9_.-]+)\/(\d+)$/);
     if (!m) { console.error(`install-governor: --board owner/number (got ${a.slice(2)})`); process.exit(2); }
     cfg.boards.push({ owner: m[1], number: Number(m[2]) });
+  } else if (a.startsWith("f:")) {
+    const m = a.slice(2).match(/^([a-z][a-z0-9-]*)=([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?$/);
+    if (!m) { console.error(`install-governor: --fleet ai=owner/repo[:label] (got ${a.slice(2)})`); process.exit(2); }
+    (cfg.fleet ??= {})[m[1]] = { repo: m[2], label: m[3] || `${m[1]}-agent` };
   }
 }
 fs.writeFileSync(file, JSON.stringify(cfg, null, 1) + "\n");
