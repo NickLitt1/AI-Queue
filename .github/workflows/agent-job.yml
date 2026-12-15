@@ -122,6 +122,7 @@ jobs:
           TARGET_REF: ${{ inputs.ref }}
           ALLOWED: ${{ inputs.allowed_repos }}
         run: |
+          # shellcheck disable=SC2153  # TARGET_REPO comes from the job env
           [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
           [[ -z "$TARGET_REF" || "$TARGET_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::bad ref"; exit 1; }
           if [[ -n "$ALLOWED" ]]; then
@@ -136,9 +137,11 @@ jobs:
           if [[ "$HAS_APP" == true ]]; then auth=app
           elif [[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" ]]; then auth=self
           else auth=host; fi
-          echo "auth=$auth" >> "$GITHUB_OUTPUT"
-          echo "owner=${TARGET_REPO%%/*}" >> "$GITHUB_OUTPUT"
-          echo "name=${TARGET_REPO#*/}" >> "$GITHUB_OUTPUT"
+          {
+            echo "auth=$auth"
+            echo "owner=${TARGET_REPO%%/*}"
+            echo "name=${TARGET_REPO#*/}"
+          } >> "$GITHUB_OUTPUT"
           echo "target $TARGET_REPO${TARGET_REF:+@$TARGET_REF}, auth $auth"
 
       # auth=app: a token scoped to the target repo; the agent pushes and calls gh as the App.
