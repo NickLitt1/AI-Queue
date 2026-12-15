@@ -40,7 +40,9 @@ In review / Needs human / Failed.
 PRs that agents open get the `ai-queue` label. `watch.yml` checks them every 10 minutes and starts
 a fix round when CI fails or the branch conflicts: at most one round per commit and
 `AIQ_MAX_FIX_ROUNDS` per PR, then it hands the PR to a human. Remove the label to stop it for a PR.
-`gh workflow run watch.yml -f dry_run=true` shows what it would do.
+`gh workflow run watch.yml -f dry_run=true` shows what it would do. GitHub's cron is best effort
+(frequent schedules can be delayed for an hour or dropped), so also start it from the runner host:
+`runner/install-watch-timer.sh --repo <this-repo>`.
 
 ## Runners
 
