@@ -102,6 +102,9 @@ the repo owner's **pace command** and keeps that many runners per AI listening:
   stopped ones are started again when the cap rises; a job dispatched meanwhile waits in GitHub's
   queue and on the board in **Ready**, and starts when a runner comes back;
 - a pace command that fails changes no runner;
+- a runner stopped for pace carries the GitHub label `aiq-paused` (removed when it starts), so
+  monitoring can skip it; a stopped runner without the label is one that should be up, and should
+  page;
 - the board header (the project's short description) shows it, with times in the zone chosen at
   install (`--timezone`, default the host's) so it doesn't go stale:
   `Claude +0.1 · paused · slot ~4:05 PM EST · runners 0/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.

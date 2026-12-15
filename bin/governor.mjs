@@ -22,7 +22,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { headerText, plan } from "../lib/governor.mjs";
+import { PAUSED_LABEL, headerText, pausedUnits, plan } from "../lib/governor.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
 const home = os.homedir();
@@ -65,6 +65,39 @@ function unitState(name) {
   return { name, active, busy };
 }
 
+/** The runner's repo and id, from the .runner file in the unit's working directory. */
+function runnerIdentity(name) {
+  const dir = sysctl("show", "-p", "WorkingDirectory", "--value", `${name}.service`).stdout.trim();
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(dir, ".runner"), "utf8").replace(/^\uFEFF/, ""));
+    const m = String(r.gitHubUrl ?? "").match(/github\.com\/([^/]+\/[^/]+?)\/?$/);
+    return m && Number.isInteger(r.agentId) ? { repo: m[1], id: r.agentId } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * PAUSED_LABEL on the runner while the governor keeps it stopped for pace, off otherwise, so
+ * monitoring can tell a pace stop from a runner that's down (a stopped runner without the label
+ * should page). Only calls the API when the label has to change.
+ */
+function syncPausedLabel(unit, paused, ai) {
+  const who = runnerIdentity(unit);
+  if (!who) return log(`${ai}: ${unit}: no .runner identity; ${PAUSED_LABEL} label not managed`);
+  const gh = (args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+  try {
+    const has = JSON.parse(gh(["api", `repos/${who.repo}/actions/runners/${who.id}`])).labels.some((l) => l.name === PAUSED_LABEL);
+    if (has === paused) return;
+    actions.push(`${ai}: ${paused ? "add" : "remove"} ${PAUSED_LABEL} on ${unit}`);
+    if (dryRun) return;
+    if (paused) gh(["api", "-X", "POST", `repos/${who.repo}/actions/runners/${who.id}/labels`, "-f", `labels[]=${PAUSED_LABEL}`, "--silent"]);
+    else gh(["api", "-X", "DELETE", `repos/${who.repo}/actions/runners/${who.id}/labels/${PAUSED_LABEL}`, "--silent"]);
+  } catch (e) {
+    log(`${ai}: ${unit}: ${PAUSED_LABEL} label: ${String(e.stderr ?? e.message).trim().split("\n").pop()}`);
+  }
+}
+
 const pace = readPace();
 if (pace.error) log(pace.error);
 const runners = {};
@@ -89,6 +122,11 @@ for (const [ai, units] of Object.entries(cfg.groups ?? {})) {
     log(`${ai}: no pace for it; runners left as they are`);
   }
   const after = dryRun ? states : units.map(unitState);
+  if (p && Number.isFinite(p.cap)) {
+    const want = Math.max(0, Math.min(Math.floor(p.cap), units.length));
+    const paused = new Set(pausedUnits(after, want));
+    for (const u of units) syncPausedLabel(u, paused.has(u), ai);
+  }
   runners[ai] = { installed: units.length, listening: after.filter((u) => u.active).length, busy: after.filter((u) => u.busy).length };
 }
 for (const a of actions) log(`${dryRun ? "would " : ""}${a}`);

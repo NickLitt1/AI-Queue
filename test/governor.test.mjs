@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clock, headerText, plan } from "../lib/governor.mjs";
+import { clock, headerText, pausedUnits, plan } from "../lib/governor.mjs";
 
 const u = (name, active, busy = false) => ({ name, active, busy });
 
@@ -33,4 +33,13 @@ test("clock: another day gets its weekday", () => {
 test("header: an estimate already past reads 'slot due', not an old time", () => {
   const now = new Date("2026-12-15T20:41:00Z");
   assert.match(headerText({ ais: { claude: { cap: 0, tier: "pause", gap: 0.1, slotAt: "2026-12-15T20:36:00Z" } } }, {}, { tz: "America/New_York", now }), /paused · slot due │/);
+});
+
+test("pausedUnits: only runners stopped on purpose get the label; one that failed to start doesn't", () => {
+  const s = (name, active) => ({ name, active });
+  assert.deepEqual(pausedUnits([s("a", false), s("b", false)], 0), ["a", "b"]);
+  // want 1 but both stopped: one is paused, the other should be up and isn't -> no label (pages).
+  assert.deepEqual(pausedUnits([s("a", false), s("b", false)], 1), ["b"]);
+  assert.deepEqual(pausedUnits([s("a", true), s("b", false)], 2), []);
+  assert.deepEqual(pausedUnits([s("a", true), s("b", true)], 0), []);
 });
