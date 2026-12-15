@@ -1,0 +1,35 @@
+# CI wake for this control repo: every 10 minutes, start an agent fix round for open `ai-queue` PRs
+# (in AIQ_ALLOWED_REPOS) whose CI failed or that have merge conflicts. At most one round per commit
+# and AIQ_MAX_FIX_ROUNDS (default 3) per PR, then it hands the PR to a human. Remove the `ai-queue`
+# label from a PR to stop it there.
+#
+# Runs on a light runner labelled aiq-control (AIQ_CONTROL_LABELS), so it never waits behind an
+# agent job.
+#
+#   gh workflow run watch.yml -f dry_run=true     # see what it would do
+name: watch
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    if: vars.AIQ_ALLOWED_REPOS != ''
+    uses: NickLitt1/AI-Queue/.github/workflows/watch.yml@main
+    with:
+      repos: ${{ vars.AIQ_ALLOWED_REPOS }}
+      runner_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
+      max_rounds: ${{ fromJSON(vars.AIQ_MAX_FIX_ROUNDS || '3') }}
+      project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
+      project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
+      project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
+      dry_run: ${{ inputs.dry_run || false }}

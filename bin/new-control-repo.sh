@@ -102,6 +102,9 @@ new-control-repo: done. Next:
   1. A runner (on the machine whose Claude and git logins the agent should use):
        runner/install-runner.sh --repo $REPO --name <host>-agent-1 \\
          --path-prepend "\$HOME/.local/bin:\$(dirname "\$(command -v node)")"
+     and one light runner for the CI-wake watcher (short gh calls only):
+       runner/install-runner.sh --repo $REPO --name <host>-control-1 --labels aiq-control \\
+         --path-prepend "\$(dirname "\$(command -v node)")"
   2. Board: $([[ -n "$P_NUMBER" ]] && echo "$P_OWNER #$P_NUMBER is set; add a Board view grouped by Agent once in the browser. The runner host's gh needs the project scope (gh auth refresh -s project) to move items." || echo "none. Re-run with --board to set one up.")
   3. Optional GitHub App: secrets AIQ_APP_ID and AIQ_APP_PRIVATE_KEY on $REPO.
   4. gh workflow run agent.yml -R $REPO -f repo=owner/name -f issue=N

@@ -4,3 +4,6 @@ paths:
   .github/workflows/agent-job.yml:
     ignore:
       - 'property "workflow_sha" is not defined in object type'
+  .github/workflows/watch.yml:
+    ignore:
+      - 'property "workflow_sha" is not defined in object type'

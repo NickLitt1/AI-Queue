@@ -20,6 +20,8 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `.github/workflows/agent-job.yml` | Reusable workflow: one agent job on a self-hosted runner |
 | `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
 | `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
+| `.github/workflows/watch.yml` | Reusable CI wake: fix rounds for failing or conflicting agent PRs |
+| `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
 | `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
 | `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |

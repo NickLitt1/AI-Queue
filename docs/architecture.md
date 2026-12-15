@@ -72,8 +72,26 @@ At the end of every job, pass or fail, `bin/cleanup.sh` removes what the job mad
 dependency-cache entries and this runner's agent sessions unused for `cache_days` (default 14). The
 caches themselves stay.
 
+## CI wake: agents find out when their PR fails
+
+A run that ends with a PR link labels that PR `ai-queue` and posts an origin marker comment (which
+issue it came from, which model). The control repo's `watch.yml` runs every 10 minutes on a light
+`aiq-control` runner and checks every open `ai-queue` PR in `AIQ_ALLOWED_REPOS`:
+
+- CI finished and failed on the head commit, or the branch conflicts with its base → it dispatches
+  `agent.yml` on that branch with a fix-round prompt (the failing checks and their links, "switch to
+  the branch, fix, run the checks, push, no new PR, don't hide unrelated failures"), and posts a
+  marker for that head commit;
+- at most one round per head commit, and `AIQ_MAX_FIX_ROUNDS` (default 3) per PR; then one comment
+  says it's a human's now, and the board item goes to Needs human;
+- CI still running, green, or no checks → nothing.
+
+It polls rather than listening for events, so target repos need no workflow, token or webhook.
+Markers are only trusted from the watcher's own login. Removing the `ai-queue` label from a PR stops
+the watcher for it.
+
 ## Next
 
 Tracked in #1: a dispatcher (board `Ready` → run when a runner is free), pacing (usage limits),
-ending a run to wait for CI and waking it after, resume on another runner, Grok runners, and a
+resume on another runner, Grok runners, and a
 template repo users can create from directly.

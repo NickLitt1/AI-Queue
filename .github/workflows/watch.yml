@@ -1,0 +1,73 @@
+# Reusable workflow: CI wake. Starts an agent fix round for open `ai-queue` PRs whose CI failed or
+# that have merge conflicts (bin/watch-prs.mjs). Call it on a schedule from a PRIVATE control repo;
+# it dispatches that repo's agent.yml.
+name: watch
+
+on:
+  workflow_call:
+    inputs:
+      repos:
+        description: "Comma list of repos to watch (owner/name)."
+        type: string
+        required: true
+      runner_labels:
+        description: 'JSON array of runner labels. A light runner, not an agent slot, so the watcher never waits behind a long job.'
+        type: string
+        default: '["aiq-control"]'
+      agent_workflow:
+        type: string
+        default: agent.yml
+      max_rounds:
+        type: number
+        default: 3
+      model:
+        description: "Model for fix rounds when the PR's origin marker doesn't name one."
+        type: string
+        default: sonnet
+      project_owner:
+        type: string
+        default: ""
+      project_number:
+        type: string
+        default: ""
+      project_field:
+        type: string
+        default: Agent
+      dry_run:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    concurrency:
+      group: aiq-watch-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ job.workflow_sha || 'main' }}
+          path: aiq
+          persist-credentials: false
+
+      - name: Watch agent PRs
+        env:
+          REPOS: ${{ inputs.repos }}
+          WORKFLOW: ${{ inputs.agent_workflow }}
+          MAX_ROUNDS: ${{ inputs.max_rounds }}
+          MODEL: ${{ inputs.model }}
+          P_OWNER: ${{ inputs.project_owner }}
+          P_NUMBER: ${{ inputs.project_number }}
+          P_FIELD: ${{ inputs.project_field }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086  # $DRY is empty or one flag
+          node aiq/bin/watch-prs.mjs --repos "$REPOS" --control "$GITHUB_REPOSITORY" --workflow "$WORKFLOW" \
+            --max-rounds "$MAX_ROUNDS" --model "$MODEL" \
+            --project-owner "$P_OWNER" --project-number "$P_NUMBER" --field "$P_FIELD" $DRY
