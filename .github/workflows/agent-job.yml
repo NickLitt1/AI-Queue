@@ -75,6 +75,18 @@ on:
       artifact_retention_days:
         type: number
         default: 30
+      deps:
+        description: "Install dependencies before the agent from the host's lockfile cache (npm for now)."
+        type: boolean
+        default: true
+      cleanup:
+        description: "At the end: remove the job's working copy and build output, prune host caches and old agent sessions. The host caches themselves stay."
+        type: boolean
+        default: true
+      cache_days:
+        description: "Cache entries and agent session files unused this many days are pruned."
+        type: number
+        default: 14
     secrets:
       app_id:
         description: "Optional GitHub App id. With app_private_key, the agent gets a 1-hour token scoped to the target repo and pushes as the App (its PRs trigger CI). Without, it uses the runner host's credentials."
@@ -201,6 +213,16 @@ jobs:
           URL: ${{ steps.item.outputs.url }}
         run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value Running
 
+      - name: Dependencies
+        id: deps
+        if: inputs.deps
+        working-directory: repo
+        env:
+          AIQ_CACHE_DAYS: ${{ inputs.cache_days }}
+        run: |
+          state="$(bash "$AIQ_HOME/bin/deps-cache.sh" prepare . | tail -1)"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
       - name: Run agent
         id: agent
         env:
@@ -213,6 +235,7 @@ jobs:
           AIQ_SKILLS: ${{ inputs.skills && '1' || '0' }}
           AIQ_RESUME: ${{ inputs.resume_session }}
           AIQ_TARGET_REPO: ${{ env.TARGET_REPO }}
+          AIQ_DEPS_STATE: ${{ steps.deps.outputs.state }}
           # Only set with auth=app; empty otherwise, so gh falls back to the host login.
           GH_TOKEN: ${{ steps.app.outputs.token }}
         working-directory: repo
@@ -248,3 +271,10 @@ jobs:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
         run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS"
+
+      - name: Clean up
+        if: always() && inputs.cleanup
+        env:
+          AUTH: ${{ steps.target.outputs.auth }}
+          AIQ_CACHE_DAYS: ${{ inputs.cache_days }}
+        run: bash "$AIQ_HOME/bin/cleanup.sh" "$AUTH" "$GITHUB_WORKSPACE/repo"
