@@ -122,7 +122,7 @@ permissions:
 
 jobs:
   agent:
-    name: ${{ inputs.skill || 'agent' }} ${{ inputs.pr && format('PR #{0}', inputs.pr) || inputs.issue && format('#{0}', inputs.issue) || 'task' }}
+    name: "${{ inputs.skill || 'agent' }} ${{ inputs.pr && format('PR #{0}', inputs.pr) || inputs.issue && format('#{0}', inputs.issue) || 'task' }}"
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     # One run per work item at a time; a second dispatch waits instead of racing the first.
