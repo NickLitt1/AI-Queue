@@ -38,8 +38,8 @@ bin/setup-board.mjs --owner <owner> --number <n>                                
 
 It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Done, Failed`. An
 existing field that lacks columns is reported but not rewritten, since an API edit would clear every
-item's value. The one manual step: add a Board view grouped by `Agent` in the browser (the API can't
-create views).
+item's value. It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
+default view uses `Status`. The API can create views but not edit or delete them.
 
 The token the job uses for board calls needs project access. The runner host's `gh` login needs the
 `project` scope (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper (e.g. a GitHub

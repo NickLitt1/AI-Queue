@@ -46,6 +46,32 @@ function gh(args) {
   return r.stdout;
 }
 
+/**
+ * A Board view whose columns are the field: the project's default view uses Status, so without it
+ * the columns the runs move (In review, Needs human...) are never shown. The REST views API can
+ * create one (it can't edit or delete views), so it's only created when none exists.
+ */
+function ensureView() {
+  const manual = `in the project, add a Board view with columns by ${fieldName}`;
+  try {
+    const q = `query($o:String!,$n:Int!,$f:String!){ repositoryOwner(login:$o){ ... on ProjectV2Owner { projectV2(number:$n){
+      field(name:$f){ ... on ProjectV2SingleSelectField { databaseId } }
+      views(first:50){ nodes { layout verticalGroupByFields(first:3){ nodes { ... on ProjectV2SingleSelectField { name } } } } } } } } }`;
+    const p = JSON.parse(gh(["api", "graphql", "-f", `query=${q}`, "-f", `o=${owner}`, "-F", `n=${number}`, "-f", `f=${fieldName}`])).data?.repositoryOwner?.projectV2;
+    const has = (p?.views?.nodes ?? []).some((v) => v.layout === "BOARD_LAYOUT" && v.verticalGroupByFields.nodes.some((f) => f.name === fieldName));
+    if (has) return console.log(`setup-board: a Board view with columns by ${fieldName} exists`);
+    if (dryRun) return console.log(`setup-board: would add a Board view "${fieldName} board" with columns by ${fieldName}`);
+    const fieldId = p?.field?.databaseId;
+    if (!fieldId) throw new Error(`no database id for field ${fieldName}`);
+    const kind = JSON.parse(gh(["api", `users/${owner}`])).type === "Organization" ? "orgs" : "users";
+    const url = JSON.parse(gh(["api", "-X", "POST", `${kind}/${owner}/projectsV2/${number}/views`, "-f", `name=${fieldName} board`,
+      "-f", "layout=board", "-F", `vertical_group_by[]=${fieldId}`])).html_url;
+    console.log(`setup-board: added a Board view with columns by ${fieldName}: ${url}`);
+  } catch (e) {
+    console.log(`setup-board: could not add the board view (${String(e.message).slice(0, 200)}); one manual step: ${manual}`);
+  }
+}
+
 try {
   if (createTitle) {
     const list = JSON.parse(gh(["project", "list", "--owner", owner, "--format", "json", "--limit", "200"]));
@@ -95,7 +121,7 @@ try {
       console.log(r.status === 0 ? `setup-board: linked to ${linkRepo}` : `setup-board: could not link to ${linkRepo} (${(r.stderr || "").trim().slice(0, 200)})`);
     }
   }
-  console.log("setup-board: one manual step: in the project, add a Board view grouped by " + fieldName + " (the API can't create views).");
+  ensureView();
   console.log(number);
 } catch (e) {
   fail(e.message);
