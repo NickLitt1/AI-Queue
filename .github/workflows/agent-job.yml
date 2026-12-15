@@ -1,19 +1,32 @@
 # Reusable workflow: run one Claude Code job on a self-hosted agent runner, keep the full transcript
 # in run history, and move the item on a Projects board.
 #
-# Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets). Never attach
-# self-hosted runners to a public repo. See docs/pilot.md.
+# Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets): either the
+# target repo itself, or a private control repo whose jobs work on other repos (docs/architecture.md).
+# Never attach self-hosted runners to a public repo.
 name: agent-job
 
 on:
   workflow_call:
     inputs:
+      repo:
+        description: "Target repo (owner/name) the agent works on. Empty = the calling repo."
+        type: string
+        default: ""
+      ref:
+        description: "Branch, tag or SHA to start from. Empty = the target's default branch."
+        type: string
+        default: ""
+      allowed_repos:
+        description: "Comma list of repos this caller may target (case-insensitive). Empty = any."
+        type: string
+        default: ""
       prompt:
         description: "The task. Leave empty to work the issue named in `issue`."
         type: string
         default: ""
       issue:
-        description: "Issue or PR number in the calling repo (optional)."
+        description: "Issue or PR number in the target repo (optional)."
         type: string
         default: ""
       model:
@@ -62,6 +75,12 @@ on:
       artifact_retention_days:
         type: number
         default: 30
+    secrets:
+      app_id:
+        description: "Optional GitHub App id. With app_private_key, the agent gets a 1-hour token scoped to the target repo and pushes as the App (its PRs trigger CI). Without, it uses the runner host's credentials."
+        required: false
+      app_private_key:
+        required: false
     outputs:
       status:
         value: ${{ jobs.agent.outputs.status }}
@@ -80,7 +99,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes }}
     # One run per work item at a time; a second dispatch waits instead of racing the first.
     concurrency:
-      group: agent-${{ github.repository }}-${{ inputs.issue || github.run_id }}
+      group: agent-${{ inputs.repo || github.repository }}-${{ inputs.issue || github.run_id }}
       cancel-in-progress: false
     outputs:
       status: ${{ steps.finish.outputs.status }}
@@ -94,15 +113,60 @@ jobs:
       BOARD_NUMBER: ${{ inputs.project_number }}
       BOARD_FIELD: ${{ inputs.project_field }}
       AIQ_GH: ${{ inputs.gh_command }}
+      TARGET_REPO: ${{ inputs.repo || github.repository }}
+      HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
     steps:
+      - name: Resolve target
+        id: target
+        env:
+          TARGET_REF: ${{ inputs.ref }}
+          ALLOWED: ${{ inputs.allowed_repos }}
+        run: |
+          # shellcheck disable=SC2153  # TARGET_REPO comes from the job env
+          [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
+          [[ -z "$TARGET_REF" || "$TARGET_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::bad ref"; exit 1; }
+          if [[ -n "$ALLOWED" ]]; then
+            ok=0
+            IFS=',' read -ra allow <<< "$ALLOWED"
+            for r in "${allow[@]}"; do
+              r="$(echo "$r" | tr -d '[:space:]')"
+              [[ "${r,,}" == "${TARGET_REPO,,}" ]] && ok=1
+            done
+            [[ $ok == 1 ]] || { echo "::error::$TARGET_REPO is not in allowed_repos"; exit 1; }
+          fi
+          if [[ "$HAS_APP" == true ]]; then auth=app
+          elif [[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" ]]; then auth=self
+          else auth=host; fi
+          {
+            echo "auth=$auth"
+            echo "owner=${TARGET_REPO%%/*}"
+            echo "name=${TARGET_REPO#*/}"
+          } >> "$GITHUB_OUTPUT"
+          echo "target $TARGET_REPO${TARGET_REF:+@$TARGET_REF}, auth $auth"
+
+      # auth=app: a token scoped to the target repo; the agent pushes and calls gh as the App.
+      - name: App token
+        id: app
+        if: steps.target.outputs.auth == 'app'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+
+      # auth=self / app: actions/checkout. With auth=self the run's GITHUB_TOKEN is NOT kept: the agent
+      # pushes with the runner host's credentials, because PRs opened with GITHUB_TOKEN don't trigger CI.
       - name: Check out the target repo
+        if: steps.target.outputs.auth != 'host'
         uses: actions/checkout@v4
         with:
+          repository: ${{ env.TARGET_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.app.outputs.token || github.token }}
           path: repo
           fetch-depth: 0
-          # The agent pushes with the runner host's own git credentials (a bot or deploy identity),
-          # not this run's GITHUB_TOKEN: PRs opened with GITHUB_TOKEN don't trigger CI.
-          persist-credentials: false
+          persist-credentials: ${{ steps.target.outputs.auth == 'app' }}
 
       - name: Fetch AI-Queue scripts
         uses: actions/checkout@v4
@@ -112,6 +176,13 @@ jobs:
           path: aiq
           persist-credentials: false
 
+      # auth=host: a control repo working on another repo with the runner host's own git credentials.
+      - name: Clone the target repo (host credentials)
+        if: steps.target.outputs.auth == 'host'
+        env:
+          TARGET_REF: ${{ inputs.ref }}
+        run: bash "$AIQ_HOME/bin/checkout-target.sh" "$TARGET_REPO" "$GITHUB_WORKSPACE/repo" "$TARGET_REF"
+
       - name: Work item URL
         id: item
         run: |
@@ -119,7 +190,7 @@ jobs:
           echo "AIQ_OUT_DIR=$out" >> "$GITHUB_ENV"
           if [[ -n "$ISSUE" ]]; then
             [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
-            echo "url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+            echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
           fi
 
       - name: "Board: Running"
@@ -141,6 +212,9 @@ jobs:
           AIQ_MCP: ${{ inputs.mcp && '1' || '0' }}
           AIQ_SKILLS: ${{ inputs.skills && '1' || '0' }}
           AIQ_RESUME: ${{ inputs.resume_session }}
+          AIQ_TARGET_REPO: ${{ env.TARGET_REPO }}
+          # Only set with auth=app; empty otherwise, so gh falls back to the host login.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         working-directory: repo
         run: bash "$AIQ_HOME/bin/run-agent.sh"
 

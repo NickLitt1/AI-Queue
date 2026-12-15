@@ -1,0 +1,58 @@
+# AI-Queue control repo: run one agent job on any repo you allow, with the live log, transcript and
+# summary kept HERE (this repo must stay private). Made by AI-Queue's bin/new-control-repo.sh.
+#
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123
+#   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
+#
+# Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
+# reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
+# (board; empty = no board), AIQ_PROJECT_FIELD (default Agent).
+# Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
+# the runner host's login.
+name: agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Target repo (owner/name)"
+        required: true
+        type: string
+      issue:
+        description: "Issue or PR number in the target repo (empty = prompt only)"
+        required: false
+        type: string
+      prompt:
+        description: "Task (empty = work the issue)"
+        required: false
+        type: string
+      model:
+        required: false
+        type: choice
+        options: [sonnet, opus, haiku]
+        default: sonnet
+      ref:
+        description: "Start from this branch/tag/SHA (empty = default branch)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    uses: NickLitt1/AI-Queue/.github/workflows/agent-job.yml@main
+    with:
+      repo: ${{ inputs.repo }}
+      ref: ${{ inputs.ref }}
+      issue: ${{ inputs.issue }}
+      prompt: ${{ inputs.prompt }}
+      model: ${{ inputs.model }}
+      allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
+      runner_labels: ${{ vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+      project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
+      project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
+      project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
+    secrets:
+      app_id: ${{ secrets.AIQ_APP_ID }}
+      app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}

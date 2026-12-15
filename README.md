@@ -6,13 +6,21 @@ A work queue for AI coding agents (Claude Code, and later Grok) built on GitHub 
 - **self-hosted GitHub Actions runners**, one per agent slot, for claiming and running jobs;
 - **Actions run history** for live logs and full transcripts.
 
-Status: pilot. See [docs/pilot.md](docs/pilot.md) and issue #1 for the design and what's not built yet.
+Status: pilot. See issue #1.
+
+**How it's meant to be used:** this public repo is the shareable toolkit. Your agent jobs, their logs
+and transcripts, and your runners live in **your own private control repo**, made with
+`bin/new-control-repo.sh`. See [docs/architecture.md](docs/architecture.md) for why, and
+[docs/pilot.md](docs/pilot.md) for setup details.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `.github/workflows/agent-job.yml` | Reusable workflow: one agent job on a self-hosted runner |
+| `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
+| `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
+| `bin/checkout-target.sh` | Clones the target repo with the runner host's login (control repo, no App) |
 | `bin/run-agent.sh` | Builds the prompt and runs `claude -p` with a lean launch |
 | `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |
 | `bin/finish.mjs` | Decides the board column, writes the job summary |

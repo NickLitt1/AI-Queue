@@ -1,0 +1,37 @@
+# AI-Queue control repo
+
+This **private** repo is where your AI agent jobs run and where their records live: live logs,
+transcripts and summaries in Actions run history, and the self-hosted runners that do the work.
+The code comes from the public [AI-Queue](https://github.com/NickLitt1/AI-Queue) toolkit; nothing of
+yours goes there.
+
+Keep this repo private. Job logs and transcripts can contain code from the repos agents work on.
+
+## Run a job
+
+```sh
+gh workflow run agent.yml -R <this-repo> -f repo=owner/name -f issue=123
+gh run watch -R <this-repo>
+```
+
+The result is in the run: the live log, the job summary (`RESULT:` line, cost, session id) and the
+`transcript` artifact. With a board configured, the item's `Agent` field moves Running → Done /
+In review / Needs human / Failed.
+
+## Settings
+
+| Repo variable | Meaning |
+|---|---|
+| `AIQ_ALLOWED_REPOS` | Comma list of repos jobs may target. Empty = any repo the runner host can reach. |
+| `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]` |
+| `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
+| `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
+
+| Secret | Meaning |
+|---|---|
+| `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
+
+## Runners
+
+Install with AI-Queue's `runner/install-runner.sh --repo <this-repo> --name <host>-agent-N`. One
+runner is one concurrent job. A job can target any repo, because it clones the target itself.

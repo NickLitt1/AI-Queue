@@ -5,6 +5,7 @@
 #
 #   AIQ_PROMPT            the task (required unless AIQ_ISSUE_URL is set)
 #   AIQ_ISSUE_URL         issue or PR this run works on (optional; added to the prompt)
+#   AIQ_TARGET_REPO       owner/name of the repo in this checkout (default: $GITHUB_REPOSITORY)
 #   AIQ_RUN_URL           link to this Actions run (added to the prompt)
 #   AIQ_MODEL             model alias or id (default: sonnet)
 #   AIQ_EXTRA_PREAMBLE    path, relative to the checkout, of repo-specific rules to append (optional)
@@ -16,6 +17,7 @@
 #
 # Exit code: the agent's own exit code (0 = it finished; the verdict is in result.json).
 set -uo pipefail
+[[ -n "${GH_TOKEN:-}" ]] || unset GH_TOKEN
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(dirname "$HERE")"
 : "${AIQ_OUT_DIR:?AIQ_OUT_DIR is required}"
@@ -46,7 +48,7 @@ fi
     fi
   fi
   printf '\n# This run\n\n'
-  printf -- '- Repository: %s\n' "${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null || pwd)}"
+  printf -- '- Repository: %s (this checkout)\n' "${AIQ_TARGET_REPO:-${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null || pwd)}}"
   # shellcheck disable=SC2016  # the backticks are literal Markdown
   [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Work item: %s (read it with `gh issue view` / `gh pr view`)\n' "$AIQ_ISSUE_URL"
   [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
