@@ -82,6 +82,11 @@ A target repo can shape its jobs without changing AI-Queue:
 - `.github/ai-queue/preamble.md`: the repo's own rules, added after AI-Queue's preamble.
 - `.github/ai-queue/setup.sh`: replaces the built-in npm cache step (its last line may say
   `restored`, `installed` or `none`).
+- `.github/ai-queue/finish.sh`: runs after the job (copied before the agent starts, so the agent
+  can't change it), with `AIQ_STATUS` (board column), `AIQ_VERDICT`, `AIQ_REASON`, `AIQ_JOB_ID`,
+  `AIQ_SKILL`, `AIQ_ISSUE`, `AIQ_PR`, `AIQ_MODEL`, `AIQ_SESSION_ID`, `AIQ_RESULT_FILE`, `AIQ_RUN_URL`,
+  `AIQ_STARTED_AT`, `AIQ_ENDED_AT`. For a repo's own bookkeeping, such as a job-status row its
+  dispatchers read. Failures are warnings.
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 

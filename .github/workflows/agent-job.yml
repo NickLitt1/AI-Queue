@@ -253,6 +253,18 @@ jobs:
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
+      # The repo's end-of-job hook, copied before the agent runs so the agent can't change what runs
+      # after it.
+      - name: Pin repo hooks
+        working-directory: repo
+        run: |
+          mkdir -p "$RUNNER_TEMP/aiq-hooks"
+          if [[ -f .github/ai-queue/finish.sh ]]; then
+            cp .github/ai-queue/finish.sh "$RUNNER_TEMP/aiq-hooks/finish.sh"
+            echo "Repo finish hook: .github/ai-queue/finish.sh"
+          fi
+          echo "AIQ_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Run agent
         id: agent
         env:
@@ -293,6 +305,29 @@ jobs:
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           node "$AIQ_HOME/bin/track-pr.mjs" --repo "$TARGET_REPO" --result "$AIQ_OUT_DIR/result.json" --issue "$ISSUE" --model "$MODEL"
+
+      # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
+      - name: Repo finish hook
+        if: always()
+        continue-on-error: true
+        working-directory: repo
+        env:
+          AIQ_STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
+          AIQ_VERDICT: ${{ steps.finish.outputs.verdict }}
+          AIQ_REASON: ${{ steps.finish.outputs.reason }}
+          AIQ_SESSION_ID: ${{ steps.finish.outputs.session_id }}
+          AIQ_SKILL: ${{ inputs.skill }}
+          AIQ_MODEL: ${{ inputs.model }}
+          AIQ_ISSUE: ${{ inputs.issue }}
+          AIQ_PR: ${{ inputs.pr }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          [[ -f "$RUNNER_TEMP/aiq-hooks/finish.sh" ]] || exit 0
+          [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
+          export AIQ_TARGET_REPO="$TARGET_REPO" AIQ_RESULT_FILE="$AIQ_OUT_DIR/result.json"
+          export AIQ_RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          export AIQ_ENDED_AT; AIQ_ENDED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          bash "$RUNNER_TEMP/aiq-hooks/finish.sh"
 
       - name: Upload transcript
         if: always()

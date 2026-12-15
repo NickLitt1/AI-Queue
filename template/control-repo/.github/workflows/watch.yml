@@ -23,10 +23,12 @@ permissions:
 
 jobs:
   watch:
-    if: vars.AIQ_ALLOWED_REPOS != ''
+    if: (vars.AIQ_WATCH_REPOS || vars.AIQ_ALLOWED_REPOS) != ''
     uses: NickLitt1/AI-Queue/.github/workflows/watch.yml@main
     with:
-      repos: ${{ vars.AIQ_ALLOWED_REPOS }}
+      # AIQ_WATCH_REPOS: repos whose agent PRs get fix rounds (default AIQ_ALLOWED_REPOS). Leave out a
+      # repo that has its own fix-round dispatcher.
+      repos: ${{ vars.AIQ_WATCH_REPOS || vars.AIQ_ALLOWED_REPOS }}
       runner_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       max_rounds: ${{ fromJSON(vars.AIQ_MAX_FIX_ROUNDS || '3') }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
