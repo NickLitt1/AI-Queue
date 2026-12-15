@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { decideStatus, formatEvent, guard, parseResultLine, redact, fmtDuration } from "../lib/stream-format.mjs";
+import { decideStatus, formatEvent, guard, parseResultLine, redact, fmtDuration, plural } from "../lib/stream-format.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -112,4 +112,10 @@ test("finish: no result file -> Failed; cancelled -> Failed", () => {
   });
   assert.equal(fin.status, 0);
   assert.match(fs.readFileSync(out, "utf8"), /^status=Failed$/m);
+});
+
+test("plural", () => {
+  assert.equal(plural(1, "turn"), "1 turn");
+  assert.equal(plural(3, "turn"), "3 turns");
+  assert.equal(plural(0, "turn"), "0 turns");
 });
