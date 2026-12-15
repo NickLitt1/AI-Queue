@@ -20,6 +20,7 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `.github/workflows/agent-job.yml` | Reusable workflow: one agent job on a self-hosted runner |
 | `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
 | `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
+| `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
 | `bin/checkout-target.sh` | Clones the target repo with the runner host's login (control repo, no App) |
 | `bin/run-agent.sh` | Builds the prompt and runs `claude -p` with a lean launch |
 | `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |

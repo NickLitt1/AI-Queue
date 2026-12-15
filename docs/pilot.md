@@ -27,15 +27,19 @@ writes `Status`.
 
 ## Setup
 
-### 1. Board field
+### 1. Board
 
-On the project, add a single-select field `Agent` with the options
-`Ready, Running, In review, Needs human, Done, Failed`:
+`bin/new-control-repo.sh --repo <owner>/<ops> --board` does this for a control repo. For any project:
 
 ```sh
-gh project field-create <number> --owner <owner> --name Agent --data-type SINGLE_SELECT \
-  --single-select-options "Ready,Running,In review,Needs human,Done,Failed"
+bin/setup-board.mjs --owner <owner> --create "AI Queue" --link-repo <owner>/<ops>   # new or same-titled project
+bin/setup-board.mjs --owner <owner> --number <n>                                    # an existing project
 ```
+
+It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Done, Failed`. An
+existing field that lacks columns is reported but not rewritten, since an API edit would clear every
+item's value. The one manual step: add a Board view grouped by `Agent` in the browser (the API can't
+create views).
 
 The token the job uses for board calls needs project access. The runner host's `gh` login needs the
 `project` scope (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper (e.g. a GitHub
