@@ -90,6 +90,25 @@ A target repo can shape its jobs without changing AI-Queue:
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 
+## Pace: the runner governor
+
+Slots are listening runners. `runner/install-governor.sh` installs a timer (every 3 min) that runs
+the repo owner's **pace command** and keeps that many runners per AI listening:
+
+- the pace command prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`,
+  so the pacing policy stays with the repo (College Picks: `scripts/aiq-dispatch/pace-cap.mjs`,
+  from its existing pace tiers);
+- idle runners over the cap are stopped, busy ones never (a tier only limits what may start), and
+  stopped ones are started again when the cap rises; a job dispatched meanwhile waits in GitHub's
+  queue and on the board in **Ready**, and starts when a runner comes back;
+- a pace command that fails changes no runner;
+- the board header (the project's short description) shows it, with times in the zone chosen at
+  install (`--timezone`, default the host's) so it doesn't go stale:
+  `Claude +0.1 · paused · slot ~4:05 PM EST · runners 0/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
+
+One governor per host; with several hosts, each writes its own runner counts to the header (last
+writer wins) until the header aggregates hosts.
+
 ## CI wake: agents find out when their PR fails
 
 A run that ends with a PR link labels that PR `ai-queue` and posts an origin marker comment (which

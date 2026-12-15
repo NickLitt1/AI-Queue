@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { clock, headerText, plan } from "../lib/governor.mjs";
+
+const u = (name, active, busy = false) => ({ name, active, busy });
+
+test("plan: never stops a busy runner; stops idle ones last-first; starts up to the cap", () => {
+  assert.deepEqual(plan([u("a", true, true), u("b", true)], 0), { start: [], stop: ["b"], want: 0 });
+  assert.deepEqual(plan([u("a", true), u("b", true)], 1), { start: [], stop: ["b"], want: 1 });
+  assert.deepEqual(plan([u("a", false), u("b", false)], 1), { start: ["a"], stop: [], want: 1 });
+  assert.deepEqual(plan([u("a", false), u("b", true)], 5), { start: ["a"], stop: [], want: 2 });
+  assert.deepEqual(plan([u("a", true, true), u("b", true, true)], 0), { start: [], stop: [], want: 0 });
+  assert.equal(plan([u("a", true)], NaN).want, 0);
+});
+
+test("header: gap, tier, a clock-time slot estimate in the chosen zone, runners, as-of", () => {
+  const now = new Date("2026-12-15T20:31:00Z");
+  const h = headerText(
+    { ais: { claude: { cap: 0, tier: "pause", gap: 0.075, slotAt: "2026-12-15T21:05:00Z" }, grok: { cap: 2, tier: "normal", gap: -1.3 } } },
+    { claude: { listening: 0, installed: 2, busy: 0 } },
+    { tz: "America/New_York", now },
+  );
+  assert.equal(h, "Claude +0.1 · paused · slot ~4:05 PM EST · runners 0/2 │ Grok −1.3 · normal │ as of 3:31 PM EST");
+  assert.match(headerText({ ais: { claude: { cap: 0, tier: "pause", gap: 9, slotNote: "at reset" } } }, {}, { tz: "UTC", now }), /slot at reset/);
+  assert.match(headerText({ ais: {} }, {}, { tz: "UTC", now }), /^pace unknown │ as of 8:31 PM UTC$/);
+});
+
+test("clock: another day gets its weekday", () => {
+  const now = new Date("2026-12-15T20:31:00Z");
+  assert.equal(clock("2026-12-17T14:00:00Z", "America/New_York", now), "Thu 9:00 AM EST");
+});
