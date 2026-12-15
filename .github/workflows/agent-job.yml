@@ -240,6 +240,7 @@ jobs:
           retention-days: ${{ inputs.artifact_retention_days }}
 
       - name: "Board: final column"
+        id: board_final
         if: always() && inputs.project_owner != '' && steps.item.outputs.url != ''
         continue-on-error: true
         working-directory: repo
