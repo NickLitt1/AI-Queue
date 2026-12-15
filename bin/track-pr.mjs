@@ -51,7 +51,8 @@ try {
   }
   if (!view.labels.some((l) => l.name === label)) {
     gh(["label", "create", label, "-R", repo, "--color", "5319E7", "--description", "Opened by an AI-Queue agent; CI failures wake a fix round"], { allowFail: true });
-    gh(["pr", "edit", pr.url, "--add-label", label]);
+    // REST, not `gh pr edit --add-label`: that one fails on Projects (classic) lookups.
+    gh(["api", "-X", "POST", `repos/${repo}/issues/${pr.number}/labels`, "-f", `labels[]=${label}`, "--silent"]);
     console.log(`track-pr: labelled ${pr.url} ${label}`);
   }
   if (!parseMarkers(view.comments, login).origin) {

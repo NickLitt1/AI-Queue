@@ -30,7 +30,7 @@ process.exit(0);
 test("labels the PR and posts one origin marker", () => {
   const { r, calls } = setup({ state: "OPEN", labels: [], comments: [] }, "RESULT: PARKED https://github.com/o/r/pull/9");
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(calls.some((c) => c[0] === "pr" && c[1] === "edit" && c.includes("ai-queue")));
+  assert.ok(calls.some((c) => c[0] === "api" && c.includes("repos/o/r/issues/9/labels") && c.includes("labels[]=ai-queue")));
   const c = calls.find((x) => x[1] === "comment");
   assert.match(c[c.indexOf("--body") + 1], /<!-- aiq:origin issue=12 model=sonnet -->/);
 });
@@ -38,7 +38,7 @@ test("labels the PR and posts one origin marker", () => {
 test("an already tracked PR is left alone; no PR link means nothing to do", () => {
   const tracked = { state: "OPEN", labels: [{ name: "ai-queue" }], comments: [{ author: { login: "me" }, body: "<!-- aiq:origin issue=12 model=sonnet -->" }] };
   let { calls } = setup(tracked, "RESULT: PARKED https://github.com/o/r/pull/9");
-  assert.ok(!calls.some((c) => c[1] === "edit" || c[1] === "comment"));
+  assert.ok(!calls.some((c) => (c[0] === "api" && c[1] === "-X") || c[1] === "comment"));
   ({ calls } = setup(tracked, "RESULT: PASS no PR"));
   assert.equal(calls.length, 0);
 });
