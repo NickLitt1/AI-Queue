@@ -126,6 +126,12 @@ It polls rather than listening for events, so target repos need no workflow, tok
 Markers are only trusted from the watcher's own login. Removing the `ai-queue` label from a PR stops
 the watcher for it.
 
+
+The same job also sweeps every configured board (`AIQ_PROJECT_NUMBER` plus each `AIQ_PROJECTS`
+value): an item with an `Agent` value whose issue or PR is now closed or merged moves to **Done**.
+The job sets In review when its PR opens; the merge happens later, outside any job. (GitHub's
+built-in "Item closed" project workflow only sets `Status`, not `Agent`.)
+
 ## Next
 
 Tracked in #1: a dispatcher (board `Ready` → run when a runner is free), pacing (usage limits),
