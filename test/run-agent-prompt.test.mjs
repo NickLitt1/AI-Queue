@@ -67,3 +67,13 @@ test("a host with no Claude login fails fast with exit 3, before any prompt goes
   assert.equal(text, "");
   assert.match(r.stdout + r.stderr, /Claude is not logged in/);
 });
+
+test("a skill job with no note still builds its prompt (it used to exit 2 silently)", () => {
+  const { r, text } = prompt(
+    { AIQ_SKILL: "ship", AIQ_ISSUE_URL: "https://github.com/o/r/issues/7", AIQ_JOB_ID: "", AIQ_RUN_URL: "" },
+    { ".claude/skills/ship/SKILL.md": "# ship" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(text, /Run the `ship` skill on issue #7/);
+  assert.doesNotMatch(text, /Note from the requester/);
+});
