@@ -13,8 +13,15 @@
  *     "groups": { "claude": ["aiq-runner-host-agent-1", ...] },   // systemd user units per AI
  *     "boards": [{ "owner": "org", "number": 3 }],  // headers to write (optional)
  *     "timezone": "America/New_York",
- *     "state": "~/.local/state/ai-queue/governor.json"            // optional
+ *     "state": "~/.local/state/ai-queue/governor.json",           // optional
+ *     "manageRunners": false   // optional, default false: see below
  *   }
+ *
+ * By default the governor only reports: runners stay listening all the time (an idle runner costs
+ * no AI usage; a job only runs when something dispatches one), pace is enforced where work is
+ * dispatched, and a job that started under pace finishes even if it goes over. With
+ * "manageRunners": true it also stops idle runners over the pace cap (labelled aiq-paused) and
+ * starts them again, for hosts where dispatches don't check pace themselves.
  * A pace command that fails or prints nothing usable changes no runner (fail safe: no start, no
  * stop) and the header says pace is unknown.
  */
@@ -105,7 +112,7 @@ const actions = [];
 for (const [ai, units] of Object.entries(cfg.groups ?? {})) {
   const states = units.map(unitState);
   const p = pace.doc?.ais?.[ai];
-  if (p && Number.isFinite(p.cap)) {
+  if (cfg.manageRunners === true && p && Number.isFinite(p.cap)) {
     const { start, stop, want } = plan(states, p.cap);
     for (const u of stop) {
       // Re-check right before stopping: a job may have been assigned since the first look.
@@ -118,14 +125,17 @@ for (const [ai, units] of Object.entries(cfg.groups ?? {})) {
       if (!dryRun) sysctl("start", `${u}.service`);
     }
     log(`${ai}: tier ${p.tier ?? "?"} cap ${p.cap} -> want ${want} of ${units.length}`);
-  } else {
+  } else if (cfg.manageRunners === true) {
     log(`${ai}: no pace for it; runners left as they are`);
   }
   const after = dryRun ? states : units.map(unitState);
-  if (p && Number.isFinite(p.cap)) {
+  if (cfg.manageRunners === true && p && Number.isFinite(p.cap)) {
     const want = Math.max(0, Math.min(Math.floor(p.cap), units.length));
     const paused = new Set(pausedUnits(after, want));
     for (const u of units) syncPausedLabel(u, paused.has(u), ai);
+  } else {
+    // Not managing: no runner is paused by us, so clear a label left by an earlier mode.
+    for (const u of units) syncPausedLabel(u, false, ai);
   }
   runners[ai] = { installed: units.length, listening: after.filter((u) => u.active).length, busy: after.filter((u) => u.busy).length };
 }

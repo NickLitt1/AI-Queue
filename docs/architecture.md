@@ -90,27 +90,23 @@ A target repo can shape its jobs without changing AI-Queue:
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 
-## Pace: the runner governor
+## Pace: decided at dispatch, shown on the board
 
-Slots are listening runners. `runner/install-governor.sh` installs a timer (every 3 min) that runs
-the repo owner's **pace command** and keeps that many runners per AI listening:
+Runners listen all the time, like CI runners: an idle runner costs no AI usage, and a job only
+runs when something dispatches one. Pace is for the week as a whole (keep usage near the week's
+%, leaving room for interactive work), so it decides what **starts**: the producers check it before
+they dispatch, and a job that started under pace finishes even if it goes over.
 
-- the pace command prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`,
-  so the pacing policy stays with the repo (College Picks: `scripts/aiq-dispatch/pace-cap.mjs`,
-  from its existing pace tiers);
-- idle runners over the cap are stopped, busy ones never (a tier only limits what may start), and
-  stopped ones are started again when the cap rises; a job dispatched meanwhile waits in GitHub's
-  queue and on the board in **Ready**, and starts when a runner comes back;
-- a pace command that fails changes no runner;
-- a runner stopped for pace carries the GitHub label `aiq-paused` (removed when it starts), so
-  monitoring can skip it; a stopped runner without the label is one that should be up, and should
-  page;
-- the board header (the project's short description) shows it, with times in the zone chosen at
-  install (`--timezone`, default the host's) so it doesn't go stale:
-  `Claude +0.1 · paused · slot ~4:05 PM EST · runners 0/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
+`runner/install-governor.sh` installs a timer (every 3 min) that runs the repo owner's **pace
+command** (prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`; College
+Picks: `scripts/aiq-pace/pace-cap.mjs`) and writes the board header (the project's short
+description), with times in the zone chosen at install (`--timezone`, default the host's):
+`Claude +0.1 · paused · slot ~4:05 PM EST · runners 2/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
 
-One governor per host; with several hosts, each writes its own runner counts to the header (last
-writer wins) until the header aggregates hosts.
+Opt-in (`"manageRunners": true` in its config): also stop idle runners over the pace cap, labelled
+`aiq-paused` so monitoring can skip them, and start them again, for a setup whose dispatchers
+don't check pace. Busy runners are never stopped. Off by default: stopped runners look like
+outages to monitoring.
 
 ## CI wake: agents find out when their PR fails
 
