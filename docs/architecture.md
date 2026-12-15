@@ -103,6 +103,10 @@ Picks: `scripts/aiq-pace/pace-cap.mjs`) and writes the board header (the project
 description), with times in the zone chosen at install (`--timezone`, default the host's):
 `Claude +0.1 · paused · slot ~4:05 PM EST · runners 2/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
 
+To see it while you look at the board, open the project's status update panel (the project
+details pane on the right of the board) and pin it; GitHub shows the short description there and
+keeps the panel open across views.
+
 Opt-in (`"manageRunners": true` in its config): also stop idle runners over the pace cap, labelled
 `aiq-paused` so monitoring can skip them, and start them again, for a setup whose dispatchers
 don't check pace. Busy runners are never stopped. Off by default: stopped runners look like

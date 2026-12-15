@@ -11,6 +11,8 @@
 # the repo) instead of this host's --group units.
 # --timezone: the zone the header's times are shown in (default: this host's). The pace command's
 # argv is split on spaces. Re-running rewrites the config and keeps the timer.
+# The header is the project's short description: pin the board's status update panel to keep it in
+# view while you look at the board.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -97,3 +99,4 @@ UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now aiq-governor.timer
 echo "install-governor: aiq-governor.timer every $EVERY. Dry run: node $HERE/bin/governor.mjs --dry-run"
+echo "install-governor: the header is each board's short description; pin the board's status update panel to keep it in view."
