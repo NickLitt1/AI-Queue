@@ -64,5 +64,8 @@ try {
   console.log(`board: ${fieldName}=${option.name} for ${url}`);
 } catch (e) {
   console.error(`board: ${e.message}`);
+  // Our own message (not agent output), so a workflow command is safe. Newlines would end the command.
+  const msg = String(e.message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  console.log(`::warning title=Board update failed::${msg}`);
   process.exit(1);
 }
