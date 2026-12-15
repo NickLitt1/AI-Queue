@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// After an agent run: if the agent's final text links a PR in the target repo, mark that PR as
+// agent-managed so the watcher (bin/watch-prs.mjs) wakes an agent when its CI fails:
+//   - add the `ai-queue` label (created in the repo if missing);
+//   - post one origin marker comment: <!-- aiq:origin issue=<n> model=<m> --> (once per PR).
+// Removing the label stops the watcher for that PR.
+//
+//   track-pr.mjs --repo owner/name --result result.json [--issue N] [--model M] [--label ai-queue]
+//
+// Uses gh (GH_TOKEN if set, else the host login). Exit 0 even when there's nothing to track.
+import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { findPrUrl, parseMarkers } from "../lib/pr-watch.mjs";
+
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+const repo = arg("--repo");
+const issue = arg("--issue") ?? "";
+const model = arg("--model") ?? "";
+const label = arg("--label") ?? "ai-queue";
+
+function gh(args, { allowFail = false } = {}) {
+  const r = spawnSync("gh", args, { encoding: "utf8" });
+  if (r.status !== 0 && !allowFail) throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  return r;
+}
+
+try {
+  if (!repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error("--repo owner/name required");
+  let text = "";
+  try {
+    text = JSON.parse(fs.readFileSync(arg("--result"), "utf8")).result ?? "";
+  } catch {
+    console.log("track-pr: no result; nothing to track");
+    process.exit(0);
+  }
+  const pr = findPrUrl(text, repo);
+  if (!pr) {
+    console.log("track-pr: the run didn't link a PR in " + repo);
+    process.exit(0);
+  }
+  const login = process.env.AIQ_LOGIN || gh(["api", "user", "-q", ".login"], { allowFail: true }).stdout.trim();
+  if (!login) throw new Error("can't tell which login posts markers (set AIQ_LOGIN with an App token)");
+
+  const view = JSON.parse(gh(["pr", "view", pr.url, "--json", "state,labels,comments"]).stdout);
+  if (view.state !== "OPEN") {
+    console.log(`track-pr: ${pr.url} is ${view.state.toLowerCase()}; not tracking`);
+    process.exit(0);
+  }
+  if (!view.labels.some((l) => l.name === label)) {
+    gh(["label", "create", label, "-R", repo, "--color", "5319E7", "--description", "Opened by an AI-Queue agent; CI failures wake a fix round"], { allowFail: true });
+    gh(["pr", "edit", pr.url, "--add-label", label]);
+    console.log(`track-pr: labelled ${pr.url} ${label}`);
+  }
+  if (!parseMarkers(view.comments, login).origin) {
+    const safeIssue = /^\d+$/.test(issue) ? issue : "";
+    const safeModel = /^[A-Za-z0-9._-]+$/.test(model) ? model : "";
+    const body = `Opened by an AI-Queue agent. If CI fails, a fix round starts automatically (remove the \`${label}\` label to stop that).\n\n<!-- aiq:origin issue=${safeIssue || "none"} model=${safeModel || "default"} -->`;
+    gh(["pr", "comment", pr.url, "--body", body]);
+    console.log(`track-pr: origin marker posted on ${pr.url}`);
+  }
+} catch (e) {
+  console.log(`::warning title=PR tracking failed::${String(e.message).replace(/\r?\n/g, " ")}`);
+  process.exit(0);
+}

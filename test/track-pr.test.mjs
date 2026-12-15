@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+function setup(view, resultText) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-track-"));
+  const log = path.join(dir, "calls.jsonl");
+  fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
+const fs=require("fs");const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
+if(a[0]==="api"&&a[1]==="user"){console.log("me");process.exit(0)}
+if(a[0]==="pr"&&a[1]==="view"){console.log(${JSON.stringify(JSON.stringify(view))});process.exit(0)}
+process.exit(0);
+`);
+  fs.chmodSync(path.join(dir, "gh"), 0o755);
+  const result = path.join(dir, "result.json");
+  fs.writeFileSync(result, JSON.stringify({ result: resultText }));
+  const r = spawnSync("node", [path.join(root, "bin/track-pr.mjs"), "--repo", "o/r", "--result", result, "--issue", "12", "--model", "sonnet"], {
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: "" },
+  });
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { r, calls };
+}
+
+test("labels the PR and posts one origin marker", () => {
+  const { r, calls } = setup({ state: "OPEN", labels: [], comments: [] }, "RESULT: PARKED https://github.com/o/r/pull/9");
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(calls.some((c) => c[0] === "pr" && c[1] === "edit" && c.includes("ai-queue")));
+  const c = calls.find((x) => x[1] === "comment");
+  assert.match(c[c.indexOf("--body") + 1], /<!-- aiq:origin issue=12 model=sonnet -->/);
+});
+
+test("an already tracked PR is left alone; no PR link means nothing to do", () => {
+  const tracked = { state: "OPEN", labels: [{ name: "ai-queue" }], comments: [{ author: { login: "me" }, body: "<!-- aiq:origin issue=12 model=sonnet -->" }] };
+  let { calls } = setup(tracked, "RESULT: PARKED https://github.com/o/r/pull/9");
+  assert.ok(!calls.some((c) => c[1] === "edit" || c[1] === "comment"));
+  ({ calls } = setup(tracked, "RESULT: PASS no PR"));
+  assert.equal(calls.length, 0);
+});

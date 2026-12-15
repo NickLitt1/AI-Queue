@@ -26,12 +26,22 @@ In review / Needs human / Failed.
 | `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]` |
 | `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
+| `AIQ_CONTROL_LABELS` | JSON runner labels for the watcher (default `["aiq-control"]`) |
+| `AIQ_MAX_FIX_ROUNDS` | Fix rounds per PR before it's handed to a human (default 3) |
 
 | Secret | Meaning |
 |---|---|
 | `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
 
+## CI wake
+
+PRs that agents open get the `ai-queue` label. `watch.yml` checks them every 10 minutes and starts
+a fix round when CI fails or the branch conflicts: at most one round per commit and
+`AIQ_MAX_FIX_ROUNDS` per PR, then it hands the PR to a human. Remove the label to stop it for a PR.
+`gh workflow run watch.yml -f dry_run=true` shows what it would do.
+
 ## Runners
 
 Install with AI-Queue's `runner/install-runner.sh --repo <this-repo> --name <host>-agent-N`. One
-runner is one concurrent job. A job can target any repo, because it clones the target itself.
+runner is one concurrent job. The watcher needs one light runner too:
+`--name <host>-control-1 --labels aiq-control` (it only runs short `gh` calls). A job can target any repo, because it clones the target itself.
