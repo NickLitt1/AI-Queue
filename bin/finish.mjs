@@ -25,6 +25,12 @@ try {
 
 let decision = decideStatus({ agentExit, resultEvent });
 if (outcome === "cancelled") decision = { status: "Failed", why: "run cancelled" };
+// run-agent exits 3 when the host has no Claude login; a login that dies mid-run shows up as the
+// CLI's own message in place of the agent's answer.
+const AUTH = /Failed to authenticate|claude auth login|setup-token|OAuth token has expired|Invalid API key/i;
+if ((agentExit === 3 && !resultEvent) || (resultEvent && !decision.result && AUTH.test(String(resultEvent.result ?? "")))) {
+  decision = { status: "Failed", why: "Claude is not logged in on this runner (claude setup-token → ~/.config/ai-queue/runner.env)" };
+}
 
 const r = decision.result;
 const outputs = {
