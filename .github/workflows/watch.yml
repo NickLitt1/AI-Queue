@@ -76,3 +76,15 @@ jobs:
           node aiq/bin/watch-prs.mjs --repos "$REPOS" --control "$GITHUB_REPOSITORY" --workflow "$WORKFLOW" \
             --max-rounds "$MAX_ROUNDS" --model "$MODEL" \
             --project-owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY
+
+      - name: Move finished items to Done
+        if: ${{ !cancelled() && inputs.project_owner != '' }}
+        env:
+          P_OWNER: ${{ inputs.project_owner }}
+          P_NUMBER: ${{ inputs.project_number }}
+          P_FIELD: ${{ inputs.project_field }}
+          P_MAP: ${{ inputs.projects }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086  # $DRY is empty or one flag
+          node aiq/bin/board-sweep.mjs --owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY
