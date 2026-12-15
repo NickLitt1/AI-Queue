@@ -248,7 +248,3 @@ jobs:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
         run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS"
-
-      - name: "Board: note failed update"
-        if: always() && steps.board_final.outcome == 'failure'
-        run: echo "Board not updated: the final column step failed (see the 'Board update failed' warning on this run)." >> "$GITHUB_STEP_SUMMARY"

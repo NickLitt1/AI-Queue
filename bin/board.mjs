@@ -8,6 +8,7 @@
 // (split on spaces, e.g. "node scripts/gh-bot.mjs"); default "gh". The token needs project access.
 // The item is added to the board if it is not on it yet (item-add is idempotent).
 // Exit 0 on success, 1 on any failure (the workflow step treats board errors as non-fatal).
+import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
 function arg(name) {
@@ -67,5 +68,8 @@ try {
   // Our own message (not agent output), so a workflow command is safe. Newlines would end the command.
   const msg = String(e.message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   console.log(`::warning title=Board update failed::${msg}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Board not updated: ${e.message}\n`); } catch {}
+  }
   process.exit(1);
 }
