@@ -5,7 +5,7 @@
 //
 //   watch-prs.mjs --repos "o/a,o/b" --control owner/ops [--workflow agent.yml] [--max-rounds 3]
 //                 [--model sonnet] [--label ai-queue]
-//                 [--project-owner O --project-number N [--field Agent]] [--dry-run]
+//                 [--project-owner O --project-number N [--projects '{"owner/repo":N}'] [--field Agent]] [--dry-run]
 //
 // At most one fix round per head commit and --max-rounds per PR; then one "needs a human" comment
 // and the board item (if the origin issue is known) goes to Needs human. Markers live in PR comments
@@ -30,6 +30,16 @@ const label = arg("--label", "ai-queue");
 const pOwner = arg("--project-owner", "");
 const pNumber = arg("--project-number", "");
 const pField = arg("--field", "Agent");
+// Per-repo boards: {"owner/repo": N}; a repo not listed uses --project-number.
+let projects = {};
+try {
+  projects = JSON.parse(arg("--projects", "") || "{}");
+  if (!projects || typeof projects !== "object" || Array.isArray(projects)) throw new Error("not an object");
+} catch (e) {
+  console.error(`watch-prs: --projects must be a JSON object of repo -> project number (${e.message})`);
+  process.exit(1);
+}
+const boardFor = (repo) => String(projects[repo] ?? pNumber ?? "");
 const dryRun = process.argv.includes("--dry-run");
 
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -94,8 +104,9 @@ for (const repo of repos) {
       } else if (d.action === "give-up") {
         gh(["pr", "comment", pr.url, "--body",
           `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic fix rounds.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
-        if (pOwner && pNumber && origin.issue) {
-          spawnSync("node", [path.join(here, "board.mjs"), "--owner", pOwner, "--project", pNumber,
+        const board = boardFor(repo);
+        if (pOwner && board && origin.issue) {
+          spawnSync("node", [path.join(here, "board.mjs"), "--owner", pOwner, "--project", board,
             "--url", `https://github.com/${repo}/issues/${origin.issue}`, "--field", pField, "--value", "Needs human"], { stdio: "inherit" });
         }
       }

@@ -30,6 +30,10 @@ on:
       project_number:
         type: string
         default: ""
+      projects:
+        description: 'Per-repo boards, JSON {"owner/repo": N}; repos not listed use project_number.'
+        type: string
+        default: ""
       project_field:
         type: string
         default: Agent
@@ -65,9 +69,10 @@ jobs:
           P_OWNER: ${{ inputs.project_owner }}
           P_NUMBER: ${{ inputs.project_number }}
           P_FIELD: ${{ inputs.project_field }}
+          P_MAP: ${{ inputs.projects }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           # shellcheck disable=SC2086  # $DRY is empty or one flag
           node aiq/bin/watch-prs.mjs --repos "$REPOS" --control "$GITHUB_REPOSITORY" --workflow "$WORKFLOW" \
             --max-rounds "$MAX_ROUNDS" --model "$MODEL" \
-            --project-owner "$P_OWNER" --project-number "$P_NUMBER" --field "$P_FIELD" $DRY
+            --project-owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY

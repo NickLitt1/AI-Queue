@@ -71,3 +71,15 @@ test("refuses to run without repos or with a bad repo", () => {
   assert.equal(watch(g, "--repos", "").status, 1);
   assert.equal(watch(g, "--repos", "o/r;x").status, 1);
 });
+
+test("give-up moves the item on the repo's own board from --projects", () => {
+  const prior = [{ author: { login: "me" }, body: "<!-- aiq:origin issue=42 model=opus -->" },
+    ...[1, 2].map((i) => ({ author: { login: "me" }, body: `<!-- aiq:fix sha=old${i} round=${i} -->` }))];
+  const g = fakeGh({ "o/r": [failing(6, prior)] });
+  const r = watch(g, "--repos", "o/r", "--max-rounds", "2", "--project-owner", "o", "--project-number", "2", "--projects", '{"o/r": 3}');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const view = g.calls().find((c) => c[0] === "project" && c[1] === "view");
+  assert.ok(view, "board touched");
+  assert.equal(view[2], "3");
+  assert.equal(watch(g, "--repos", "o/r", "--projects", "[1]").status, 1);
+});
