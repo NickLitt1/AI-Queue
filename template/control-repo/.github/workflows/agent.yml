@@ -3,6 +3,8 @@
 #
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123
 #   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
+#   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
+#   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
 # reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
@@ -10,6 +12,7 @@
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
 # the runner host's login.
 name: agent
+run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}"
 
 on:
   workflow_dispatch:
@@ -19,11 +22,23 @@ on:
         required: true
         type: string
       issue:
-        description: "Issue or PR number in the target repo (empty = prompt only)"
+        description: "Issue number in the target repo"
+        required: false
+        type: string
+      pr:
+        description: "PR number in the target repo"
+        required: false
+        type: string
+      skill:
+        description: "Run this skill from the target repo (.claude/skills/<skill>) on the PR, else the issue"
+        required: false
+        type: string
+      job_id:
+        description: "Caller's job id (for bots that track their runs)"
         required: false
         type: string
       prompt:
-        description: "Task (empty = work the issue)"
+        description: "Task (empty = work the issue/PR; with skill, an extra note)"
         required: false
         type: string
       model:
@@ -46,6 +61,9 @@ jobs:
       repo: ${{ inputs.repo }}
       ref: ${{ inputs.ref }}
       issue: ${{ inputs.issue }}
+      pr: ${{ inputs.pr }}
+      skill: ${{ inputs.skill }}
+      job_id: ${{ inputs.job_id }}
       prompt: ${{ inputs.prompt }}
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}

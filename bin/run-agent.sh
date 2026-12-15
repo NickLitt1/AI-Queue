@@ -4,7 +4,10 @@
 # script, so issue text can't be injected into the shell.
 #
 #   AIQ_PROMPT            the task (required unless AIQ_ISSUE_URL is set)
-#   AIQ_ISSUE_URL         issue or PR this run works on (optional; added to the prompt)
+#   AIQ_ISSUE_URL         issue this run works on (optional; added to the prompt)
+#   AIQ_PR_URL            PR this run works on (optional)
+#   AIQ_SKILL             run .claude/skills/<skill>/SKILL.md on the PR, else the issue (AIQ_PROMPT = extra note)
+#   AIQ_JOB_ID            the caller's job id (shown in the prompt)
 #   AIQ_DEPS_STATE        restored|installed|none, from deps-cache.sh (adds a line to the prompt)
 #   AIQ_TARGET_REPO       owner/name of the repo in this checkout (default: $GITHUB_REPOSITORY)
 #   AIQ_RUN_URL           link to this Actions run (added to the prompt)
@@ -25,8 +28,8 @@ ROOT="$(dirname "$HERE")"
 mkdir -p "$AIQ_OUT_DIR"
 PROMPT_FILE="$AIQ_OUT_DIR/prompt.md"
 
-if [[ -z "${AIQ_PROMPT:-}" && -z "${AIQ_ISSUE_URL:-}" ]]; then
-  echo "run-agent: set AIQ_PROMPT or AIQ_ISSUE_URL" >&2
+if [[ -z "${AIQ_PROMPT:-}" && -z "${AIQ_ISSUE_URL:-}" && -z "${AIQ_PR_URL:-}" ]]; then
+  echo "run-agent: set AIQ_PROMPT, AIQ_ISSUE_URL or AIQ_PR_URL" >&2
   exit 2
 fi
 
@@ -37,8 +40,19 @@ if [[ ! "$MODEL" =~ ^[A-Za-z0-9._-]{2,64}$ ]]; then
 fi
 
 # --- prompt -----------------------------------------------------------------
+if [[ -n "${AIQ_SKILL:-}" ]]; then
+  [[ "$AIQ_SKILL" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { echo "run-agent: bad skill name" >&2; exit 2; }
+  [[ -f ".claude/skills/$AIQ_SKILL/SKILL.md" ]] || { echo "run-agent: this repo has no .claude/skills/$AIQ_SKILL/SKILL.md" >&2; exit 2; }
+  [[ -n "${AIQ_PR_URL:-}${AIQ_ISSUE_URL:-}" ]] || { echo "run-agent: a skill job needs an issue or a PR" >&2; exit 2; }
+fi
+[[ -z "${AIQ_JOB_ID:-}" || "$AIQ_JOB_ID" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "run-agent: bad job id" >&2; exit 2; }
 {
   cat "$ROOT/prompts/preamble.md"
+  # Repo-owned rules: .github/ai-queue/preamble.md in the target repo, then an explicit extra file.
+  if [[ -f .github/ai-queue/preamble.md ]]; then
+    printf '\n'
+    cat .github/ai-queue/preamble.md
+  fi
   if [[ -n "${AIQ_EXTRA_PREAMBLE:-}" ]]; then
     case "$AIQ_EXTRA_PREAMBLE" in /*|*..*) echo "run-agent: AIQ_EXTRA_PREAMBLE must be a path inside the checkout" >&2; exit 2 ;; esac
     if [[ -f "$AIQ_EXTRA_PREAMBLE" ]]; then
@@ -51,16 +65,27 @@ fi
   printf '\n# This run\n\n'
   printf -- '- Repository: %s (this checkout)\n' "${AIQ_TARGET_REPO:-${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null || pwd)}}"
   # shellcheck disable=SC2016  # the backticks are literal Markdown
-  [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Work item: %s (read it with `gh issue view <n> --json title,body,labels,comments` / `gh pr view <n> --json ...`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"
+  [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Issue: %s (read it with `gh issue view <n> --json title,body,labels,comments`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"
+  # shellcheck disable=SC2016  # the backticks are literal Markdown
+  [[ -n "${AIQ_PR_URL:-}" ]] && printf -- '- Pull request: %s (read it with `gh pr view <n> --json title,body,comments,headRefName`)\n' "$AIQ_PR_URL"
+  [[ -n "${AIQ_JOB_ID:-}" ]] && printf -- '- Job id: %s\n' "$AIQ_JOB_ID"
   [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
   case "${AIQ_DEPS_STATE:-}" in
     restored|installed)
       # shellcheck disable=SC2016  # the backticks are literal Markdown
-      printf -- '- Dependencies: node_modules is already installed from package-lock.json. Do not run `npm ci` or `npm install` unless you change package.json or package-lock.json, and never edit files inside node_modules (they are shared with a cache on this machine).\n' ;;
+      printf -- '- Dependencies: already installed for this checkout. Do not reinstall them (`npm ci`, `npm install`) unless you change package.json or package-lock.json, and never edit files inside node_modules (they are shared with a cache on this machine).\n' ;;
   esac
   printf '\n# Task\n\n'
-  if [[ -n "${AIQ_PROMPT:-}" ]]; then
+  if [[ -n "${AIQ_SKILL:-}" ]]; then
+    if [[ -n "${AIQ_PR_URL:-}" ]]; then target="PR #${AIQ_PR_URL##*/}"; arg="${AIQ_PR_URL##*/}"; else target="issue #${AIQ_ISSUE_URL##*/}"; arg="${AIQ_ISSUE_URL##*/}"; fi
+    # Skills aren't loaded as slash commands in this run (lean launch): the agent reads the file.
+    # shellcheck disable=SC2016  # the backticks are literal Markdown
+    printf 'Run the `%s` skill on %s, as if invoked as `/%s %s`: read `.claude/skills/%s/SKILL.md` and follow it exactly. Where it says to run another skill, read that skill'"'"'s SKILL.md the same way.\n' "$AIQ_SKILL" "$target" "$AIQ_SKILL" "$arg" "$AIQ_SKILL"
+    [[ -n "${AIQ_PROMPT:-}" ]] && printf '\nNote from the requester:\n\n%s\n' "$AIQ_PROMPT"
+  elif [[ -n "${AIQ_PROMPT:-}" ]]; then
     printf '%s\n' "$AIQ_PROMPT"
+  elif [[ -n "${AIQ_PR_URL:-}" ]]; then
+    printf 'Work the pull request above: read it, its review comments and its CI results, make the changes it needs on its branch, run the checks the repo documents, and push.\n'
   else
     printf 'Work the issue above: read it and its comments, implement it on a new branch, run the checks the repo documents, and open a pull request that links the issue.\n'
   fi

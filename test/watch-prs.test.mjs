@@ -40,7 +40,7 @@ test("dispatches a fix round with the origin issue and model, then posts the rou
   const calls = g.calls();
   const run = calls.find((c) => c[0] === "workflow");
   assert.ok(run, "workflow run called");
-  assert.ok(run.includes("repo=o/r") && run.includes("ref=b5") && run.includes("issue=42") && run.includes("model=opus"));
+  assert.ok(run.includes("repo=o/r") && run.includes("ref=b5") && run.includes("pr=5") && run.includes("issue=42") && run.includes("model=opus"));
   assert.match(run.find((x) => x.startsWith("prompt=")), /Fix round 1 for PR #5/);
   const c = calls.find((x) => x[0] === "pr" && x[1] === "comment");
   assert.match(c[c.indexOf("--body") + 1], /<!-- aiq:fix sha=sha5xxxxxxxx round=1 kind=ci -->/);

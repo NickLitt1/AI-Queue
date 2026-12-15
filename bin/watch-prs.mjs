@@ -83,7 +83,7 @@ for (const repo of repos) {
         const prompt = fixPrompt({ repo, pr, kind: d.kind, round: d.round, failed: d.failed });
         gh([
           "workflow", "run", workflow, "-R", control,
-          "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `issue=${origin.issue}`,
+          "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `pr=${pr.number}`, "-f", `issue=${origin.issue}`,
           "-f", `model=${origin.model}`, "-f", `prompt=${prompt}`,
         ]);
         const what = d.kind === "ci"
