@@ -33,6 +33,24 @@ test("tool results are capped and guarded", () => {
   assert.ok(out.every((l) => !l.startsWith("::") && !l.startsWith(" ")));
 });
 
+test("long tool-result lines are cut with a marker; short ones and prose are not", () => {
+  const long = "x".repeat(1000);
+  const ev = { type: "user", message: { content: [{ type: "tool_result", content: `short\n${long}` }] } };
+  const out = formatEvent(ev, { maxLineChars: 300 }).split("\n");
+  assert.equal(out[0], "┆ short");
+  assert.equal(out[1], "┆ " + "x".repeat(300) + "… (+700 chars)");
+  assert.ok(out.every((l) => l.startsWith("┆ ")));
+  const prose = { type: "assistant", message: { content: [{ type: "text", text: long }] } };
+  assert.equal(formatEvent(prose, { maxLineChars: 300 }).length, long.length + 2);
+});
+
+test("guard still prefixes every line of a cut result", () => {
+  const ev = { type: "user", message: { content: [{ type: "tool_result", is_error: true, content: "::a\n" + "y".repeat(50) + "\n::b" }] } };
+  const out = formatEvent(ev, { maxLineChars: 10 }).split("\n");
+  assert.equal(out.length, 3);
+  assert.ok(out.every((l) => l.startsWith("✗ ")));
+});
+
 test("parseResultLine takes the last RESULT line and the needs-human marker", () => {
   assert.equal(parseResultLine("no result"), null);
   const r = parseResultLine("RESULT: FAIL first\n**RESULT: BLOCKED prod write needs-human=prod-write**");

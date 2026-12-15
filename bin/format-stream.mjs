@@ -16,6 +16,7 @@ function arg(name) {
 const jsonlPath = arg("--jsonl");
 const resultPath = arg("--result");
 const maxResultLines = Number(arg("--max-result-lines") ?? 60);
+const maxLineChars = Number(arg("--max-line-chars") ?? 300);
 const jsonl = jsonlPath ? fs.createWriteStream(jsonlPath, { flags: "a" }) : null;
 
 let lastResult = null;
@@ -34,7 +35,7 @@ for await (const line of rl) {
   const clean = redactDeep(ev);
   jsonl?.write(JSON.stringify(clean) + "\n");
   if (clean.type === "result") lastResult = clean;
-  const text = formatEvent(clean, { maxResultLines });
+  const text = formatEvent(clean, { maxResultLines, maxLineChars });
   if (text) process.stdout.write(text + "\n");
 }
 jsonl?.end();
