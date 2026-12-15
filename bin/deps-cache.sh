@@ -38,7 +38,9 @@ esac
 
 DIR="${2:?repo dir}"
 if [[ "${AIQ_DEPS:-1}" == 0 || ! -f "$DIR/package-lock.json" ]]; then echo none; exit 0; fi
-command -v node >/dev/null && command -v npm >/dev/null || { echo "deps-cache: node/npm not on PATH; skipping" >&2; echo none; exit 0; }
+if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+  echo "deps-cache: node/npm not on PATH; skipping" >&2; echo none; exit 0
+fi
 
 key="$(sha256sum "$DIR/package-lock.json" | cut -c1-16)-node$(node -p 'process.versions.node.split(".")[0]')-$(uname -s)-$(uname -m)"
 entry="$CACHE/$key"

@@ -55,6 +55,7 @@ fi
   [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
   case "${AIQ_DEPS_STATE:-}" in
     restored|installed)
+      # shellcheck disable=SC2016  # the backticks are literal Markdown
       printf -- '- Dependencies: node_modules is already installed from package-lock.json. Do not run `npm ci` or `npm install` unless you change package.json or package-lock.json, and never edit files inside node_modules (they are shared with a cache on this machine).\n' ;;
   esac
   printf '\n# Task\n\n'
