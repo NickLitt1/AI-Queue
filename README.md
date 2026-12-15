@@ -21,7 +21,9 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
 | `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
-| `bin/checkout-target.sh` | Clones the target repo with the runner host's login (control repo, no App) |
+| `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
+| `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |
+| `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
 | `bin/run-agent.sh` | Builds the prompt and runs `claude -p` with a lean launch |
 | `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |
 | `bin/finish.mjs` | Decides the board column, writes the job summary |

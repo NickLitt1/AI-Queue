@@ -3,13 +3,17 @@
 # service. One runner = one concurrent agent job ("slot"); install more with different --name values.
 #
 #   install-runner.sh --repo OWNER/REPO --name NAME [--labels claude-agent] [--dir DIR] [--work DIR]
-#                     [--path-prepend "DIR:DIR"] [--version X.Y.Z] [--dry-run]
+#                     [--path-prepend "DIR:DIR"] [--cache-dir DIR] [--git-seeds "CLONE:CLONE"]
+#                     [--version X.Y.Z] [--dry-run]
 #
 # - --repo must be a PRIVATE repo: never attach a self-hosted runner to a public one.
 # - The runner is registered with --no-default-labels, so it has only the labels you give it and
 #   no workflow that asks for `self-hosted` (or `linux`, `x64`) can land on it.
 # - --path-prepend puts the agent CLIs (claude, node) on the jobs' PATH (set on the unit). The service
 #   does not read your login shell, so nvm / ~/.local/bin paths must be listed here.
+# - --cache-dir (default: aiq-cache beside the runner dir) holds the per-host git and dependency
+#   cache shared by this host's runners; keep it on the work dir's filesystem. --git-seeds lists
+#   existing local clones the git cache may be seeded from on first use (read only).
 # - Needs: gh logged in with admin on the repo (for the registration token), curl, tar, systemd --user.
 #
 # Unit name: aiq-runner-<name>.service. Stop = the runner goes offline (a job in progress is
@@ -17,7 +21,7 @@
 #   gh api -X DELETE repos/OWNER/REPO/actions/runners/<id>/labels/<label>
 set -euo pipefail
 
-REPO="" NAME="" LABELS="claude-agent" DIR="" WORK="" PATH_PREPEND="" VERSION="" DRY=0
+REPO="" NAME="" LABELS="claude-agent" DIR="" WORK="" PATH_PREPEND="" VERSION="" DRY=0 CACHE_DIR="" SEEDS=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) REPO="$2"; shift 2 ;;
@@ -27,6 +31,8 @@ while [[ $# -gt 0 ]]; do
     --work) WORK="$2"; shift 2 ;;
     --path-prepend) PATH_PREPEND="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
+    --cache-dir) CACHE_DIR="$2"; shift 2 ;;
+    --git-seeds) SEEDS="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "install-runner: unknown argument $1" >&2; exit 2 ;;
@@ -38,6 +44,7 @@ done
 DIR="${DIR:-$HOME/aiq-runners/$NAME}"
 WORK="${WORK:-$DIR/_work}"
 UNIT="aiq-runner-$NAME.service"
+CACHE_DIR="${CACHE_DIR:-$(dirname "$DIR")/aiq-cache}"
 
 vis="$(gh repo view "$REPO" --json visibility -q .visibility)"
 if [[ "$vis" != "PRIVATE" && "$vis" != "INTERNAL" ]]; then
@@ -52,6 +59,7 @@ case "$(uname -m)" in x86_64) ARCH=x64 ;; aarch64|arm64) ARCH=arm64 ;; *) echo "
 echo "install-runner: $NAME -> $REPO, labels [$LABELS] only, runner $VERSION ($ARCH)"
 echo "  dir $DIR, work $WORK, unit $UNIT"
 [[ -n "$PATH_PREPEND" ]] && echo "  PATH prepend: $PATH_PREPEND"
+echo "  cache: $CACHE_DIR${SEEDS:+ (git seeds: $SEEDS)}"
 if [[ "$DRY" == 1 ]]; then echo "install-runner: dry run, nothing changed"; exit 0; fi
 
 [[ -e "$DIR/.runner" ]] && { echo "install-runner: $DIR is already a configured runner" >&2; exit 4; }
@@ -86,7 +94,11 @@ Type=simple
 WorkingDirectory=$DIR
 ExecStart=$DIR/run.sh
 Environment=PATH=$RUN_PATH
-Restart=always
+# Per-host git and dependency cache, shared by this host's runners. Beside the runner, so it is
+# on the same filesystem as the work dir (the dependency cache uses hardlinks).
+Environment=AIQ_CACHE_DIR=$CACHE_DIR
+${SEEDS:+Environment=AIQ_GIT_SEEDS=$SEEDS
+}Restart=always
 RestartSec=10
 # control-group: stopping the unit stops the listener AND the job it runs, so no orphan listener
 # keeps a duplicate session open.

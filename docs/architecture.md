@@ -52,6 +52,26 @@ commits and PR land in the public repo, as with any contributor.
 
 `AIQ_ALLOWED_REPOS` limits which repos a control repo will target.
 
+## Machines: reuse what's there, clean what the job made
+
+Runners are meant to run all the time, so a job doesn't start from nothing. Each host keeps a cache
+beside its runners (`AIQ_CACHE_DIR`, set by `install-runner.sh`, on the same filesystem as the work
+dirs):
+
+- **Git:** one bare clone per target repo per host, shared by that host's runners and refreshed with
+  an incremental fetch (under a lock) at the start of each job. The job works in its own git
+  worktree of it, so runners never share a working tree. The first clone can be seeded from an
+  existing local checkout (`--git-seeds`): read once, never worked in, since an agent could clobber
+  uncommitted work there.
+- **Dependencies:** `node_modules` keyed by the lockfile hash (plus Node major and platform). A hit is
+  hardlinked into the job (seconds, ~no disk); a miss runs `npm ci` once and stores the result. The
+  agent is told the deps are installed, not to reinstall, and not to edit them.
+
+At the end of every job, pass or fail, `bin/cleanup.sh` removes what the job made: its worktree
+(or, in `self`/`app` mode, the clone's untracked and build output), extra worktrees the agent added,
+dependency-cache entries and this runner's agent sessions unused for `cache_days` (default 14). The
+caches themselves stay.
+
 ## Next
 
 Tracked in #1: a dispatcher (board `Ready` → run when a runner is free), pacing (usage limits),

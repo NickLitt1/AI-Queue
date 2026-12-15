@@ -5,6 +5,7 @@
 #
 #   AIQ_PROMPT            the task (required unless AIQ_ISSUE_URL is set)
 #   AIQ_ISSUE_URL         issue or PR this run works on (optional; added to the prompt)
+#   AIQ_DEPS_STATE        restored|installed|none, from deps-cache.sh (adds a line to the prompt)
 #   AIQ_TARGET_REPO       owner/name of the repo in this checkout (default: $GITHUB_REPOSITORY)
 #   AIQ_RUN_URL           link to this Actions run (added to the prompt)
 #   AIQ_MODEL             model alias or id (default: sonnet)
@@ -52,6 +53,11 @@ fi
   # shellcheck disable=SC2016  # the backticks are literal Markdown
   [[ -n "${AIQ_ISSUE_URL:-}" ]] && printf -- '- Work item: %s (read it with `gh issue view <n> --json title,body,labels,comments` / `gh pr view <n> --json ...`; the plain form can fail on Projects (classic))\n' "$AIQ_ISSUE_URL"
   [[ -n "${AIQ_RUN_URL:-}" ]] && printf -- '- This run: %s\n' "$AIQ_RUN_URL"
+  case "${AIQ_DEPS_STATE:-}" in
+    restored|installed)
+      # shellcheck disable=SC2016  # the backticks are literal Markdown
+      printf -- '- Dependencies: node_modules is already installed from package-lock.json. Do not run `npm ci` or `npm install` unless you change package.json or package-lock.json, and never edit files inside node_modules (they are shared with a cache on this machine).\n' ;;
+  esac
   printf '\n# Task\n\n'
   if [[ -n "${AIQ_PROMPT:-}" ]]; then
     printf '%s\n' "$AIQ_PROMPT"
