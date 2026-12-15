@@ -29,3 +29,8 @@ test("clock: another day gets its weekday", () => {
   const now = new Date("2026-12-15T20:31:00Z");
   assert.equal(clock("2026-12-17T14:00:00Z", "America/New_York", now), "Thu 9:00 AM EST");
 });
+
+test("header: an estimate already past reads 'slot due', not an old time", () => {
+  const now = new Date("2026-12-15T20:41:00Z");
+  assert.match(headerText({ ais: { claude: { cap: 0, tier: "pause", gap: 0.1, slotAt: "2026-12-15T20:36:00Z" } } }, {}, { tz: "America/New_York", now }), /paused · slot due │/);
+});
