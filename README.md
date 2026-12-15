@@ -1,0 +1,36 @@
+# AI-Queue
+
+A work queue for AI coding agents (Claude Code, and later Grok) built on GitHub itself:
+
+- a **GitHub Projects board** for what to run and where each item stands;
+- **self-hosted GitHub Actions runners**, one per agent slot, for claiming and running jobs;
+- **Actions run history** for live logs and full transcripts.
+
+Status: pilot. See [docs/pilot.md](docs/pilot.md) and issue #1 for the design and what's not built yet.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `.github/workflows/agent-job.yml` | Reusable workflow: one agent job on a self-hosted runner |
+| `bin/run-agent.sh` | Builds the prompt and runs `claude -p` with a lean launch |
+| `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |
+| `bin/finish.mjs` | Decides the board column, writes the job summary |
+| `bin/board.mjs` | Sets a single-select field on a Projects board |
+| `prompts/preamble.md` | Rules every unattended run gets |
+| `runner/install-runner.sh` | Registers a label-only runner as a systemd user service |
+
+## Security
+
+- Only call `agent-job.yml` from **private** repos, and only attach agent runners to private repos.
+  Job logs and artifacts can contain code and secrets, and a public repo's are public. Outside pull
+  requests to a public repo could run code on a self-hosted runner.
+- Logs and transcripts are redacted for common token shapes. That is a backstop; the preamble tells
+  the agent never to print secrets.
+- This repo's own CI runs on GitHub-hosted runners only.
+
+## Tests
+
+```sh
+npm test
+```

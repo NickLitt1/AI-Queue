@@ -1,0 +1,175 @@
+# Reusable workflow: run one Claude Code job on a self-hosted agent runner, keep the full transcript
+# in run history, and move the item on a Projects board.
+#
+# Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets). Never attach
+# self-hosted runners to a public repo. See docs/pilot.md.
+name: agent-job
+
+on:
+  workflow_call:
+    inputs:
+      prompt:
+        description: "The task. Leave empty to work the issue named in `issue`."
+        type: string
+        default: ""
+      issue:
+        description: "Issue or PR number in the calling repo (optional)."
+        type: string
+        default: ""
+      model:
+        type: string
+        default: sonnet
+      runner_labels:
+        description: 'JSON array of runner labels, e.g. ["claude-agent"]. Use a label no other workflow uses.'
+        type: string
+        default: '["claude-agent"]'
+      timeout_minutes:
+        type: number
+        default: 180
+      extra_preamble:
+        description: "Path in the calling repo of repo-specific rules appended to the preamble (optional)."
+        type: string
+        default: ""
+      mcp:
+        type: boolean
+        default: false
+      skills:
+        type: boolean
+        default: false
+      resume_session:
+        description: "Session id to resume (only works on the runner that ran it)."
+        type: string
+        default: ""
+      project_owner:
+        description: "Projects board owner. Empty = don't touch a board."
+        type: string
+        default: ""
+      project_number:
+        type: string
+        default: ""
+      project_field:
+        description: "Single-select field the run moves (options: Running, Done, In review, Needs human, Failed)."
+        type: string
+        default: Agent
+      gh_command:
+        description: 'Command used for board calls, split on spaces, e.g. "node scripts/gh-bot.mjs". Runs in the target repo checkout. Default: the runner host''s gh.'
+        type: string
+        default: gh
+      ai_queue_ref:
+        description: "Ref of NickLitt1/AI-Queue whose scripts run (keep in step with the @ref you call)."
+        type: string
+        default: main
+      artifact_retention_days:
+        type: number
+        default: 30
+    outputs:
+      status:
+        value: ${{ jobs.agent.outputs.status }}
+      verdict:
+        value: ${{ jobs.agent.outputs.verdict }}
+      session_id:
+        value: ${{ jobs.agent.outputs.session_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    name: agent ${{ inputs.issue && format('#{0}', inputs.issue) || 'task' }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    # One run per work item at a time; a second dispatch waits instead of racing the first.
+    concurrency:
+      group: agent-${{ github.repository }}-${{ inputs.issue || github.run_id }}
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.finish.outputs.status }}
+      verdict: ${{ steps.finish.outputs.verdict }}
+      session_id: ${{ steps.finish.outputs.session_id }}
+    env:
+      # Target repo in repo/, AI-Queue scripts in aiq/ (checkout paths must be inside the workspace).
+      AIQ_HOME: ${{ github.workspace }}/aiq
+      ISSUE: ${{ inputs.issue }}
+      BOARD_OWNER: ${{ inputs.project_owner }}
+      BOARD_NUMBER: ${{ inputs.project_number }}
+      BOARD_FIELD: ${{ inputs.project_field }}
+      AIQ_GH: ${{ inputs.gh_command }}
+    steps:
+      - name: Check out the target repo
+        uses: actions/checkout@v4
+        with:
+          path: repo
+          fetch-depth: 0
+          # The agent pushes with the runner host's own git credentials (a bot or deploy identity),
+          # not this run's GITHUB_TOKEN: PRs opened with GITHUB_TOKEN don't trigger CI.
+          persist-credentials: false
+
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ inputs.ai_queue_ref }}
+          path: aiq
+          persist-credentials: false
+
+      - name: Work item URL
+        id: item
+        run: |
+          out="$RUNNER_TEMP/aiq-out"; rm -rf "$out"; mkdir -p "$out"
+          echo "AIQ_OUT_DIR=$out" >> "$GITHUB_ENV"
+          if [[ -n "$ISSUE" ]]; then
+            [[ "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
+            echo "url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Board: Running"
+        if: inputs.project_owner != '' && steps.item.outputs.url != ''
+        continue-on-error: true
+        working-directory: repo
+        env:
+          URL: ${{ steps.item.outputs.url }}
+        run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value Running
+
+      - name: Run agent
+        id: agent
+        env:
+          AIQ_PROMPT: ${{ inputs.prompt }}
+          AIQ_ISSUE_URL: ${{ steps.item.outputs.url }}
+          AIQ_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AIQ_MODEL: ${{ inputs.model }}
+          AIQ_EXTRA_PREAMBLE: ${{ inputs.extra_preamble }}
+          AIQ_MCP: ${{ inputs.mcp && '1' || '0' }}
+          AIQ_SKILLS: ${{ inputs.skills && '1' || '0' }}
+          AIQ_RESUME: ${{ inputs.resume_session }}
+        working-directory: repo
+        run: bash "$AIQ_HOME/bin/run-agent.sh"
+
+      - name: Result
+        id: finish
+        if: always()
+        env:
+          OUTCOME: ${{ steps.agent.outcome }}
+        run: |
+          ec="$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)"
+          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME"
+
+      - name: Upload transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transcript
+          path: |
+            ${{ runner.temp }}/aiq-out/transcript.jsonl
+            ${{ runner.temp }}/aiq-out/result.json
+            ${{ runner.temp }}/aiq-out/prompt.md
+          if-no-files-found: warn
+          retention-days: ${{ inputs.artifact_retention_days }}
+
+      - name: "Board: final column"
+        if: always() && inputs.project_owner != '' && steps.item.outputs.url != ''
+        continue-on-error: true
+        working-directory: repo
+        env:
+          URL: ${{ steps.item.outputs.url }}
+          STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
+        run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS"
