@@ -79,6 +79,8 @@ if [[ "${AIQ_NICE:-1}" != 0 ]]; then
 fi
 
 command -v claude >/dev/null || { echo "run-agent: claude not on PATH ($PATH)" >&2; exit 127; }
+# Without node the formatter dies and claude would run with nobody reading its output.
+command -v node >/dev/null || { echo "run-agent: node not on PATH ($PATH)" >&2; exit 127; }
 echo "run-agent: claude $(claude --version 2>/dev/null | head -1) · model $MODEL · mcp ${AIQ_MCP:-0} · skills ${AIQ_SKILLS:-0}${AIQ_RESUME:+ · resume $AIQ_RESUME}"
 
 # The prompt goes in on stdin so issue text never lands in argv (ps, /proc, error messages).
@@ -86,6 +88,10 @@ echo "run-agent: claude $(claude --version 2>/dev/null | head -1) · model $MODE
   | node "$ROOT/bin/format-stream.mjs" --jsonl "$AIQ_OUT_DIR/transcript.jsonl" --result "$AIQ_OUT_DIR/result.json"
 codes=("${PIPESTATUS[@]}")
 EC="${codes[0]}"
-if [[ "${codes[1]}" != 0 ]]; then echo "run-agent: formatter exited ${codes[1]} (log may be incomplete; transcript kept)" >&2; fi
+if [[ "${codes[1]}" != 0 ]]; then
+  echo "run-agent: formatter exited ${codes[1]}; the log and transcript are incomplete" >&2
+  # A clean agent exit with a dead formatter is still a failed run: nobody saw its output.
+  [[ "$EC" == 0 ]] && EC="${codes[1]}"
+fi
 echo "$EC" > "$AIQ_OUT_DIR/agent-exit"
 exit "$EC"
