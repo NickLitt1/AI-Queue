@@ -8,8 +8,8 @@
 # - --repo must be a PRIVATE repo: never attach a self-hosted runner to a public one.
 # - The runner is registered with --no-default-labels, so it has only the labels you give it and
 #   no workflow that asks for `self-hosted` (or `linux`, `x64`) can land on it.
-# - --path-prepend puts the agent CLIs (claude, node) on the runner's PATH. The service does not
-#   read your login shell, so nvm / ~/.local/bin paths must be listed here.
+# - --path-prepend puts the agent CLIs (claude, node) on the jobs' PATH (set on the unit). The service
+#   does not read your login shell, so nvm / ~/.local/bin paths must be listed here.
 # - Needs: gh logged in with admin on the repo (for the registration token), curl, tar, systemd --user.
 #
 # Unit name: aiq-runner-<name>.service. Stop = the runner goes offline (a job in progress is
@@ -68,9 +68,11 @@ TOKEN="$(gh api -X POST "repos/$REPO/actions/runners/registration-token" -q .tok
   --name "$NAME" --labels "$LABELS" --no-default-labels --work "$WORK" --replace
 unset TOKEN
 
-# The runner reads .path for its PATH.
+# Jobs inherit the listener's PATH (current runners don't apply .path to jobs), so it is set on the
+# unit itself; .path is kept in step for runner versions that do read it.
 base_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-echo "${PATH_PREPEND:+$PATH_PREPEND:}$base_path" > .path
+RUN_PATH="${PATH_PREPEND:+$PATH_PREPEND:}$base_path"
+echo "$RUN_PATH" > .path
 
 mkdir -p "$HOME/.config/systemd/user"
 cat > "$HOME/.config/systemd/user/$UNIT" <<EOF
@@ -83,6 +85,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=$DIR
 ExecStart=$DIR/run.sh
+Environment=PATH=$RUN_PATH
 Restart=always
 RestartSec=10
 # control-group: stopping the unit stops the listener AND the job it runs, so no orphan listener
