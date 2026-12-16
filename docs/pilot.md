@@ -22,6 +22,10 @@ to decide whether the board + runners design replaces it.
 | `RESULT: PARTIAL / FAIL / BLOCKED …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
 | error, max turns, timeout, cancel | Failed |
 
+The control repo's watch job later moves In review, Needs human and Failed items to Done when the
+issue's own PR merges, and Needs human / Failed ones after 3 days with no change (see
+[architecture](architecture.md)).
+
 The pilot uses its own field, not the board's `Status`, so it can't fight with anything that already
 writes `Status`.
 

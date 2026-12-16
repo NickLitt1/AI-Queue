@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// Move board items whose issue or PR is closed or merged to Done. The job's own Done/In review is
-// set when the agent finishes, but the PR merges (and the issue closes) later, outside any job.
-// GitHub's built-in "Item closed" workflow only sets the Status field, not ours.
+// Move finished board items to Done: the issue or PR closed or merged, the issue's own PR merged,
+// or Needs human / Failed left untouched for --stale-days (see lib/board-sweep.mjs). The job's own
+// value is set when the agent finishes; these happen later, outside any job. GitHub's built-in
+// "Item closed" workflow only sets the Status field, not ours.
 //
-//   board-sweep.mjs --owner <login> --project-number N [--projects '{"owner/repo":M}'] [--field Agent] [--dry-run]
+//   board-sweep.mjs --owner <login> --project-number N [--projects '{"owner/repo":M}'] [--field Agent]
+//                   [--stale-days 3] [--dry-run]
 import { spawnSync } from "node:child_process";
-import { boardsToSweep, sweepValue } from "../lib/board-sweep.mjs";
+import { DEFAULT_STALE_DAYS, boardsToSweep, sweepDecision } from "../lib/board-sweep.mjs";
 
 function arg(name, dflt) {
   const i = process.argv.indexOf(name);
@@ -14,6 +16,8 @@ function arg(name, dflt) {
 const owner = arg("--owner", "");
 const fieldName = arg("--field", "Agent");
 const dryRun = process.argv.includes("--dry-run");
+const staleRaw = arg("--stale-days", "");
+const staleDays = staleRaw === "" ? DEFAULT_STALE_DAYS : Number(staleRaw);
 const boards = boardsToSweep(arg("--project-number", ""), arg("--projects", ""));
 const ghCmd = (process.env.AIQ_GH || "gh").split(" ").filter(Boolean);
 
@@ -27,11 +31,16 @@ const QUERY = `query($owner:String!,$n:Int!,$field:String!,$after:String){
   repositoryOwner(login:$owner){ ... on ProjectV2Owner { projectV2(number:$n){
     id
     field(name:$field){ ... on ProjectV2SingleSelectField { id options { id name } } }
-    items(first:100, after:$after){
+    items(first:50, after:$after){
       pageInfo{ hasNextPage endCursor }
       nodes{ id
-        fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue { name } }
-        content{ ... on Issue { state url } ... on PullRequest { state url } } }
+        fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }
+        content{
+          ... on PullRequest { state url }
+          ... on Issue { state url number repository{ nameWithOwner }
+            closedByPullRequestsReferences(first:10, includeClosedPrs:true){ nodes{ number merged mergedAt } }
+            timelineItems(last:20, itemTypes:[CROSS_REFERENCED_EVENT]){ nodes{ ... on CrossReferencedEvent {
+              source{ ... on PullRequest { number title body merged mergedAt repository{ nameWithOwner } } } } } } } } }
     } } } } }`;
 
 if (!owner || !boards.length) {
@@ -52,18 +61,18 @@ for (const n of boards) {
       if (!p) throw new Error(`no project ${owner}/${n}`);
       project ??= p;
       for (const item of p.items.nodes) {
-        const value = sweepValue(item);
-        if (value) moves.push({ item, value });
+        const d = sweepDecision(item, { staleDays });
+        if (d) moves.push({ item, ...d });
       }
       after = p.items.pageInfo.hasNextPage ? p.items.pageInfo.endCursor : null;
     } while (after);
 
     const field = project.field;
     if (!field?.id) throw new Error(`no single-select field "${fieldName}" on ${owner}/${n}`);
-    for (const { item, value } of moves) {
+    for (const { item, value, why } of moves) {
       const option = field.options.find((o) => o.name === value);
       if (!option) throw new Error(`field "${fieldName}" has no option "${value}"`);
-      console.log(`board-sweep: ${owner}/${n}: ${item.content.url}: ${item.fieldValueByName.name} -> ${value}${dryRun ? " (dry run)" : ""}`);
+      console.log(`board-sweep: ${owner}/${n}: ${item.content.url}: ${item.fieldValueByName.name} -> ${value} (${why})${dryRun ? " (dry run)" : ""}`);
       if (dryRun) continue;
       gh(["project", "item-edit", "--id", item.id, "--project-id", project.id, "--field-id", field.id,
         "--single-select-option-id", option.id]);

@@ -35,4 +35,5 @@ jobs:
       project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
       projects: ${{ vars.AIQ_PROJECTS }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
+      stale_days: ${{ vars.AIQ_STALE_DAYS || '3' }}
       dry_run: ${{ inputs.dry_run || false }}

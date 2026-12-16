@@ -37,6 +37,10 @@ on:
       project_field:
         type: string
         default: Agent
+      stale_days:
+        description: "Days a Needs human or Failed item keeps its column before the sweep moves it to Done (0: never)."
+        type: string
+        default: "3"
       dry_run:
         type: boolean
         default: false
@@ -84,7 +88,9 @@ jobs:
           P_NUMBER: ${{ inputs.project_number }}
           P_FIELD: ${{ inputs.project_field }}
           P_MAP: ${{ inputs.projects }}
+          STALE_DAYS: ${{ inputs.stale_days }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           # shellcheck disable=SC2086  # $DRY is empty or one flag
-          node aiq/bin/board-sweep.mjs --owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY
+          node aiq/bin/board-sweep.mjs --owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" \
+            --stale-days "$STALE_DAYS" $DRY

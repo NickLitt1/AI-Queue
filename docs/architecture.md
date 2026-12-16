@@ -132,7 +132,17 @@ the watcher for it.
 
 
 The same job also sweeps every configured board (`AIQ_PROJECT_NUMBER` plus each `AIQ_PROJECTS`
-value): an item with an `Agent` value whose issue or PR is now closed or merged moves to **Done**.
+value) and moves an item with an `Agent` value to **Done** when its work is over:
+
+- its issue or PR is closed or merged;
+- it is In review, Needs human or Failed, and a PR of the issue's own merged after the item got that
+  value: one GitHub links as closing the issue, one whose title ends `(#N)`, or one whose body says
+  `fixes/closes/resolves #N`. Repos that keep issues open until a deploy still see Done;
+- it has been Needs human or Failed for `AIQ_STALE_DAYS` days (input `stale_days`, default 3; 0
+  turns it off) with no change. The agent's part is long over by then and the issue itself still
+  shows what's open; a new dispatch puts the item back in Running.
+
+Each move logs its reason in the watch run.
 The job sets In review when its PR opens; the merge happens later, outside any job. (GitHub's
 built-in "Item closed" project workflow only sets `Status`, not `Agent`.)
 
