@@ -2,12 +2,13 @@
 // Move finished board items to Done: the issue or PR closed or merged, the issue's own PR merged,
 // or Needs human / Failed left untouched for --stale-days (see lib/board-sweep.mjs). The job's own
 // value is set when the agent finishes; these happen later, outside any job. GitHub's built-in
-// "Item closed" workflow only sets the Status field, not ours.
+// "Item closed" workflow only sets the Status field, not ours. It also moves items in and out of
+// Time gated by their --gate-field date, judged in --tz (default $AIQ_TZ, else UTC).
 //
 //   board-sweep.mjs --owner <login> --project-number N [--projects '{"owner/repo":M}'] [--field Agent]
-//                   [--stale-days 3] [--dry-run]
+//                   [--stale-days 3] [--gate-field "Gated until"] [--tz America/New_York] [--dry-run]
 import { spawnSync } from "node:child_process";
-import { DEFAULT_STALE_DAYS, boardsToSweep, sweepDecision } from "../lib/board-sweep.mjs";
+import { DEFAULT_GATE_FIELD, DEFAULT_STALE_DAYS, boardsToSweep, sweepDecision } from "../lib/board-sweep.mjs";
 
 function arg(name, dflt) {
   const i = process.argv.indexOf(name);
@@ -15,6 +16,8 @@ function arg(name, dflt) {
 }
 const owner = arg("--owner", "");
 const fieldName = arg("--field", "Agent");
+const gateField = arg("--gate-field", "") || DEFAULT_GATE_FIELD;
+const tz = arg("--tz", "") || process.env.AIQ_TZ || "UTC";
 const dryRun = process.argv.includes("--dry-run");
 const staleRaw = arg("--stale-days", "");
 const staleDays = staleRaw === "" ? DEFAULT_STALE_DAYS : Number(staleRaw);
@@ -27,7 +30,7 @@ function gh(args) {
   return r.stdout;
 }
 
-const QUERY = `query($owner:String!,$n:Int!,$field:String!,$after:String){
+const QUERY = `query($owner:String!,$n:Int!,$field:String!,$gate:String!,$after:String){
   repositoryOwner(login:$owner){ ... on ProjectV2Owner { projectV2(number:$n){
     id
     field(name:$field){ ... on ProjectV2SingleSelectField { id options { id name } } }
@@ -35,6 +38,7 @@ const QUERY = `query($owner:String!,$n:Int!,$field:String!,$after:String){
       pageInfo{ hasNextPage endCursor }
       nodes{ id
         fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }
+        gate: fieldValueByName(name:$gate){ ... on ProjectV2ItemFieldDateValue { date } }
         content{
           ... on PullRequest { state url }
           ... on Issue { state url number repository{ nameWithOwner }
@@ -55,13 +59,14 @@ for (const n of boards) {
     let project = null;
     const moves = [];
     do {
-      const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-F", `n=${n}`, "-f", `field=${fieldName}`];
+      const args = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-F", `n=${n}`, "-f", `field=${fieldName}`,
+        "-f", `gate=${gateField}`];
       if (after) args.push("-f", `after=${after}`);
       const p = JSON.parse(gh(args)).data?.repositoryOwner?.projectV2;
       if (!p) throw new Error(`no project ${owner}/${n}`);
       project ??= p;
       for (const item of p.items.nodes) {
-        const d = sweepDecision(item, { staleDays });
+        const d = sweepDecision(item, { staleDays, tz });
         if (d) moves.push({ item, ...d });
       }
       after = p.items.pageInfo.hasNextPage ? p.items.pageInfo.endCursor : null;
@@ -71,7 +76,12 @@ for (const n of boards) {
     if (!field?.id) throw new Error(`no single-select field "${fieldName}" on ${owner}/${n}`);
     for (const { item, value, why } of moves) {
       const option = field.options.find((o) => o.name === value);
-      if (!option) throw new Error(`field "${fieldName}" has no option "${value}"`);
+      if (!option) {
+        // One missing column (a board set up before Time gated) must not stop the other moves.
+        console.log(`::warning title=board-sweep ${owner}/${n}::${item.content.url}: field "${fieldName}" has no option "${value}" (${why}); add the column (setup-board.mjs)`);
+        errors++;
+        continue;
+      }
       console.log(`board-sweep: ${owner}/${n}: ${item.content.url}: ${item.fieldValueByName.name} -> ${value} (${why})${dryRun ? " (dry run)" : ""}`);
       if (dryRun) continue;
       gh(["project", "item-edit", "--id", item.id, "--project-id", project.id, "--field-id", field.id,

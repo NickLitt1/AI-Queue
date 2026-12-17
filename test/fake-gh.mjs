@@ -20,7 +20,8 @@ switch (a[1]) {
   }
   case "field-create": {
     const p = st.projects.find((x) => String(x.number) === a[2]);
-    p.fields.push({ name: opt("--name"), type: "ProjectV2SingleSelectField", options: opt("--single-select-options").split(",").map((name) => ({ name })) });
+    if (opt("--data-type") === "DATE") p.fields.push({ name: opt("--name"), type: "ProjectV2Field", dataType: "DATE" });
+    else p.fields.push({ name: opt("--name"), type: "ProjectV2SingleSelectField", options: opt("--single-select-options").split(",").map((name) => ({ name })) });
     break;
   }
   case "link": break;

@@ -142,6 +142,15 @@ value) and moves an item with an `Agent` value to **Done** when its work is over
   turns it off) with no change. The agent's part is long over by then and the issue itself still
   shows what's open; a new dispatch puts the item back in Running.
 
+It also handles **Time gated** work, which nobody can move before a date (the end of a season, a
+pilot's week). The date is the board's `Gated until` Date field, the first day the gate is open,
+judged in `AIQ_TZ` (input `timezone`, default UTC):
+
+- an open item in Ready, In review, Needs human or Failed with a future `Gated until` moves to
+  Time gated (Running is left alone mid-job);
+- a Time gated item never expires, and on its date goes back to Needs human for someone to pick
+  up. One with no date stays where a person put it.
+
 Each move logs its reason in the watch run.
 The job sets In review when its PR opens; the merge happens later, outside any job. (GitHub's
 built-in "Item closed" project workflow only sets `Status`, not `Agent`.)

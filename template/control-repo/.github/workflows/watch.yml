@@ -36,4 +36,5 @@ jobs:
       projects: ${{ vars.AIQ_PROJECTS }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
       stale_days: ${{ vars.AIQ_STALE_DAYS || '3' }}
+      timezone: ${{ vars.AIQ_TZ || 'UTC' }}
       dry_run: ${{ inputs.dry_run || false }}

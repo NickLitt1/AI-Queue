@@ -41,6 +41,10 @@ on:
         description: "Days a Needs human or Failed item keeps its column before the sweep moves it to Done (0: never)."
         type: string
         default: "3"
+      timezone:
+        description: "IANA time zone whose date decides when a Gated until date has come (Time gated column)."
+        type: string
+        default: "UTC"
       dry_run:
         type: boolean
         default: false
@@ -89,6 +93,7 @@ jobs:
           P_FIELD: ${{ inputs.project_field }}
           P_MAP: ${{ inputs.projects }}
           STALE_DAYS: ${{ inputs.stale_days }}
+          AIQ_TZ: ${{ inputs.timezone }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           # shellcheck disable=SC2086  # $DRY is empty or one flag

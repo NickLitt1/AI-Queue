@@ -23,8 +23,9 @@ to decide whether the board + runners design replaces it.
 | error, max turns, timeout, cancel | Failed |
 
 The control repo's watch job later moves In review, Needs human and Failed items to Done when the
-issue's own PR merges, and Needs human / Failed ones after 3 days with no change (see
-[architecture](architecture.md)).
+issue's own PR merges, and Needs human / Failed ones after 3 days with no change. An item whose
+`Gated until` date is still ahead moves to **Time gated** instead and comes back to Needs human on
+that date (see [architecture](architecture.md)).
 
 The pilot uses its own field, not the board's `Status`, so it can't fight with anything that already
 writes `Status`.
@@ -40,9 +41,10 @@ bin/setup-board.mjs --owner <owner> --create "AI Queue" --link-repo <owner>/<ops
 bin/setup-board.mjs --owner <owner> --number <n>                                    # an existing project
 ```
 
-It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Done, Failed`. An
-existing field that lacks columns is reported but not rewritten, since an API edit would clear every
-item's value. It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
+It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Time gated, Done,
+Failed`, and a Date field `Gated until`. An existing `Agent` field that lacks columns is reported but
+not rewritten, since an API edit would clear every item's value: add the missing column in the
+project's field settings. It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
 default view uses `Status`. The API can create views but not edit or delete them.
 
 The token the job uses for board calls needs project access. The runner host's `gh` login needs the
