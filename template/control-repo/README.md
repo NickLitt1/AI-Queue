@@ -23,7 +23,7 @@ In review / Needs human / Failed.
 | Repo variable | Meaning |
 |---|---|
 | `AIQ_ALLOWED_REPOS` | Comma list of repos jobs may target. Empty = any repo the runner host can reach. |
-| `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]` |
+| `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]`. A dispatch can override it for one job with the `runner_labels` input, e.g. `-f runner_labels='["claude-agent","ld24"]'` to keep a heavy job on runners that also carry `ld24` |
 | `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
 | `AIQ_PROJECTS` | Per-repo boards, JSON `{"owner/repo": N}`; repos not listed use `AIQ_PROJECT_NUMBER` |
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
