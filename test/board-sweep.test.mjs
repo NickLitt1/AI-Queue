@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardsToSweep, sweepDecision, sweepValue } from "../lib/board-sweep.mjs";
+import { boardsToSweep, dayIn, gateOf, sweepDecision, sweepValue } from "../lib/board-sweep.mjs";
 
 const item = (agent, state) => ({ fieldValueByName: agent ? { name: agent } : null, content: state ? { state } : {} });
 
@@ -60,4 +60,57 @@ test("sweepDecision: Needs human and Failed expire after staleDays; In review do
   assert.equal(sweepValue(issue("Needs human", "2026-12-15T19:50:06Z"), { now: NOW }), null, "under 3 days");
   assert.equal(sweepValue(issue("Needs human", old), { now: NOW, staleDays: 0 }), null, "0 turns it off");
   assert.equal(sweepValue(issue("Needs human", old), { now: NOW, staleDays: 7 }), null);
+});
+
+// Time gated. 2026-12-17T03:30Z is Dec 16 in New York, Dec 17 in UTC.
+const gatedItem = (agent, date, state = "OPEN", updatedAt = "2026-12-01T00:00:00Z") => ({
+  fieldValueByName: { name: agent, updatedAt },
+  gate: date === undefined ? null : { date },
+  content: { state, number: 4035, repository: { nameWithOwner: "o/r" } },
+});
+const LATE = Date.parse("2026-12-17T03:30:00Z");
+
+test("dayIn / gateOf: the day in a zone, a bad zone is UTC; only YYYY-MM-DD gates", () => {
+  assert.equal(dayIn(LATE, "America/New_York"), "2026-12-16");
+  assert.equal(dayIn(LATE, "UTC"), "2026-12-17");
+  assert.equal(dayIn(LATE, "Not/AZone"), "2026-12-17");
+  assert.equal(dayIn(LATE, ""), "2026-12-17");
+  assert.equal(gateOf(gatedItem("Ready", "2027-04-06")), "2027-04-06");
+  assert.equal(gateOf(gatedItem("Ready", "soon")), null);
+  assert.equal(gateOf(gatedItem("Ready", undefined)), null);
+});
+
+test("a future Gated until moves an open item to Time gated, but not a running or finished one", () => {
+  for (const col of ["Ready", "In review", "Needs human", "Failed"]) {
+    assert.deepEqual(sweepDecision(gatedItem(col, "2027-04-06"), { now: NOW }), {
+      value: "Time gated",
+      why: "gated until 2027-04-06",
+    });
+  }
+  assert.equal(sweepDecision(gatedItem("Running", "2027-04-06"), { now: NOW }), null, "a job is mid-run");
+  assert.equal(sweepDecision(gatedItem("Done", "2027-04-06"), { now: NOW }), null);
+  assert.equal(sweepDecision(gatedItem("Needs human", "2027-04-06", "CLOSED"), { now: NOW }).value, "Done");
+  assert.equal(sweepDecision({ ...gatedItem("Ready", "2027-04-06"), fieldValueByName: null }, { now: NOW }), null, "not ours");
+});
+
+test("a gated Needs human item is not expired by stale_days (it moves to Time gated instead)", () => {
+  // Needs human since Dec 1, stale after 3 days, but gated: Time gated, never Done.
+  assert.equal(sweepDecision(gatedItem("Needs human", "2027-04-06"), { now: NOW, staleDays: 3 }).value, "Time gated");
+  assert.equal(sweepDecision(gatedItem("Time gated", "2027-04-06"), { now: NOW, staleDays: 3 }), null);
+});
+
+test("on its day a Time gated item goes back to Needs human; the day is the board's zone", () => {
+  // Gate Dec 17: open in UTC at 03:30Z, still shut in New York (Dec 16 there).
+  assert.deepEqual(sweepDecision(gatedItem("Time gated", "2026-12-17"), { now: LATE, tz: "UTC" }), {
+    value: "Needs human",
+    why: "gate passed (Gated until 2026-12-17)",
+  });
+  assert.equal(sweepDecision(gatedItem("Time gated", "2026-12-17"), { now: LATE, tz: "America/New_York" }), null);
+  // A past gate on another column changes nothing: the usual rules apply.
+  assert.equal(sweepDecision(gatedItem("In review", "2026-12-01"), { now: NOW }), null);
+});
+
+test("a Time gated item with no date stays where a person put it", () => {
+  assert.equal(sweepDecision(gatedItem("Time gated", undefined), { now: NOW, staleDays: 1 }), null);
+  assert.equal(sweepDecision(gatedItem("Time gated", "bad"), { now: NOW }), null);
 });

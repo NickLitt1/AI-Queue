@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Makes a Projects (v2) board ready for AI-Queue: creates the project if asked, makes sure the
-// single-select field the runs move (default "Agent") exists with every column, and links the
-// project to the control repo. Prints the project number on the last line of stdout.
+// single-select field the runs move (default "Agent") exists with every column, adds the "Gated
+// until" Date field the sweep reads for Time gated items, and links the project to the control
+// repo. Prints the project number on the last line of stdout.
 //
 //   setup-board.mjs --owner <login> (--number <n> | --create "<title>") [--field Agent]
 //                   [--link-repo owner/name] [--dry-run]
@@ -12,7 +13,8 @@
 // options through the API replaces them, which would clear the column on every item.
 import { spawnSync } from "node:child_process";
 
-export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Done", "Failed"];
+export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed"];
+export const GATE_FIELD = "Gated until";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -112,6 +114,18 @@ try {
       console.log(`setup-board: WARNING field ${fieldName} lacks: ${missing.join(", ")}. Add them in the project's field settings (not changed here: an API edit would clear every item's value).`);
     } else console.log(`setup-board: field ${fieldName} has every column`);
   }
+
+  // Time gated: the date the gate opens. Adding a field never touches existing values.
+  const gate = fields.fields.find((f) => f.name === GATE_FIELD);
+  if (!gate) {
+    if (dryRun) console.log(`setup-board: would add Date field ${GATE_FIELD}`);
+    else {
+      gh(["project", "field-create", number, "--owner", owner, "--name", GATE_FIELD, "--data-type", "DATE"]);
+      console.log(`setup-board: added Date field ${GATE_FIELD}`);
+    }
+  } else if (gate.type !== "ProjectV2Field" || (gate.dataType && gate.dataType !== "DATE")) {
+    console.log(`setup-board: WARNING field ${GATE_FIELD} exists but is not a Date field (${gate.type}); the sweep ignores it`);
+  } else console.log(`setup-board: Date field ${GATE_FIELD} exists`);
 
   if (linkRepo) {
     if (dryRun) console.log(`setup-board: would link the project to ${linkRepo}`);

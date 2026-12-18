@@ -25,13 +25,15 @@ test("--create makes the project and the Agent field, links the repo, prints the
   assert.equal(r.stdout.trim().split("\n").at(-1), "7");
   const field = r.state.projects[0].fields[0];
   assert.equal(field.name, "Agent");
-  assert.deepEqual(field.options.map((o) => o.name), ["Ready", "Running", "In review", "Needs human", "Done", "Failed"]);
+  assert.deepEqual(field.options.map((o) => o.name), ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed"]);
+  assert.deepEqual(r.state.projects[0].fields[1], { name: "Gated until", type: "ProjectV2Field", dataType: "DATE" });
   assert.ok(r.state.calls.some((c) => c.startsWith("project link 7")));
 });
 
 test("--create reuses an open project with the same title and doesn't re-add the field", () => {
-  const cols = ["Ready", "Running", "In review", "Needs human", "Done", "Failed"].map((name) => ({ name }));
-  const r = run([{ number: 3, title: "AI Queue", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: cols }] }], "--owner", "o", "--create", "AI Queue");
+  const cols = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed"].map((name) => ({ name }));
+  const gate = { name: "Gated until", type: "ProjectV2Field", dataType: "DATE" };
+  const r = run([{ number: 3, title: "AI Queue", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: cols }, gate] }], "--owner", "o", "--create", "AI Queue");
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim().split("\n").at(-1), "3");
   assert.ok(!r.state.calls.some((c) => c.startsWith("project create") || c.startsWith("project field-create")));
@@ -40,8 +42,18 @@ test("--create reuses an open project with the same title and doesn't re-add the
 test("an existing field missing columns is reported, never rewritten", () => {
   const r = run([{ number: 2, title: "x", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: [{ name: "Done" }] }] }], "--owner", "o", "--number", "2");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /lacks: Ready, Running, In review, Needs human, Failed/);
-  assert.ok(!r.state.calls.some((c) => c.startsWith("project field-create")));
+  assert.match(r.stdout, /lacks: Ready, Running, In review, Needs human, Time gated, Failed/);
+  assert.ok(!r.state.calls.some((c) => c.startsWith("project field-create") && !c.includes("Gated until")));
+});
+
+test("a board set up before Time gated gets the Gated until Date field added; its Agent options are untouched", () => {
+  const cols = ["Ready", "Running", "In review", "Needs human", "Done", "Failed"].map((name) => ({ name }));
+  const r = run([{ number: 2, title: "x", closed: false, fields: [{ name: "Agent", type: "ProjectV2SingleSelectField", options: cols }] }], "--owner", "o", "--number", "2");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /lacks: Time gated/);
+  assert.match(r.stdout, /added Date field Gated until/);
+  assert.deepEqual(r.state.projects[0].fields[0].options, cols, "Agent options not rewritten");
+  assert.equal(r.state.calls.filter((c) => c.startsWith("project field-create")).length, 1);
 });
 
 test("a non-single-select field with the name fails", () => {
