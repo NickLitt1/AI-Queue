@@ -5,6 +5,7 @@
 #   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
 #   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
 #   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f runner_labels='["claude-agent","big-host"]'
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
 # reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
@@ -51,6 +52,10 @@ on:
         description: "Start from this branch/tag/SHA (empty = default branch)"
         required: false
         type: string
+      runner_labels:
+        description: "JSON list of runner labels for this job only (empty = AIQ_RUNNER_LABELS), e.g. to pin a heavy job to one host"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -68,7 +73,8 @@ jobs:
       prompt: ${{ inputs.prompt }}
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
-      runner_labels: ${{ vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+      # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default.
+      runner_labels: ${{ inputs.runner_labels || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.
