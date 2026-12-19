@@ -7,8 +7,8 @@
 //
 //   board-sweep.mjs --owner <login> --project-number N [--projects '{"owner/repo":M}'] [--field Agent]
 //                   [--stale-days 3] [--gate-field "Gated until"] [--tz America/New_York] [--dry-run]
-import { spawnSync } from "node:child_process";
 import { DEFAULT_GATE_FIELD, DEFAULT_STALE_DAYS, boardsToSweep, sweepDecision } from "../lib/board-sweep.mjs";
+import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name, dflt) {
   const i = process.argv.indexOf(name);
@@ -25,8 +25,8 @@ const boards = boardsToSweep(arg("--project-number", ""), arg("--projects", ""))
 const ghCmd = (process.env.AIQ_GH || "gh").split(" ").filter(Boolean);
 
 function gh(args) {
-  const r = spawnSync(ghCmd[0], [...ghCmd.slice(1), ...args], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  const r = runGh(ghCmd, args);
+  if (r.status !== 0) throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")}`));
   return r.stdout;
 }
 

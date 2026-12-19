@@ -12,6 +12,7 @@
 // An existing field that lacks some columns is reported, not changed: editing a single-select's
 // options through the API replaces them, which would clear the column on every item.
 import { spawnSync } from "node:child_process";
+import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed"];
 export const GATE_FIELD = "Gated until";
@@ -39,8 +40,9 @@ if (number && !/^\d+$/.test(number)) fail("--number must be a number");
 if (linkRepo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(linkRepo)) fail("--link-repo must be owner/name");
 
 function gh(args) {
-  const r = spawnSync(ghCmd[0], [...ghCmd.slice(1), ...args], { encoding: "utf8" });
+  const r = runGh(ghCmd, args);
   if (r.status !== 0) {
+    if (r.error || r.status === null) throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")} failed`));
     const err = (r.stderr || r.stdout || "").trim();
     const hint = /scope|INSUFFICIENT_SCOPES|project/i.test(err) ? " (does the gh login have the `project` scope? gh auth refresh -s project)" : "";
     throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${err.slice(0, 400)}${hint}`);

@@ -9,7 +9,7 @@
 // The item is added to the board if it is not on it yet (item-add is idempotent).
 // Exit 0 on success, 1 on any failure (the workflow step treats board errors as non-fatal).
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -33,9 +33,9 @@ for (const [k, v] of Object.entries({ owner, project, url, value })) {
 const ghCmd = (process.env.AIQ_GH || "gh").split(" ").filter(Boolean);
 
 function gh(args) {
-  const r = spawnSync(ghCmd[0], [...ghCmd.slice(1), ...args], { encoding: "utf8" });
+  const r = runGh(ghCmd, args);
   if (r.status !== 0) {
-    throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${(r.stderr || r.stdout || "").trim().slice(0, 400)}`);
+    throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")} failed`));
   }
   return r.stdout;
 }

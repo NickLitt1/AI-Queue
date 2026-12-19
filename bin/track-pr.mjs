@@ -9,8 +9,8 @@
 //
 // Uses gh (GH_TOKEN if set, else the host login). Exit 0 even when there's nothing to track.
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
 import { findPrUrl, parseMarkers } from "../lib/pr-watch.mjs";
+import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -22,8 +22,8 @@ const model = arg("--model") ?? "";
 const label = arg("--label") ?? "ai-queue";
 
 function gh(args, { allowFail = false } = {}) {
-  const r = spawnSync("gh", args, { encoding: "utf8" });
-  if (r.status !== 0 && !allowFail) throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  const r = runGh(["gh"], args);
+  if (r.status !== 0 && !allowFail) throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")}`));
   return r;
 }
 
