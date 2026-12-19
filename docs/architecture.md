@@ -48,6 +48,8 @@ commits and PR land in the public repo, as with any contributor.
      is the recommended setup once more than one person or machine is involved.
 4. `bin/run-agent.sh` runs the agent. `bin/format-stream.mjs` shows a readable, redacted live log and
    keeps the full redacted transcript. `bin/finish.mjs` maps the `RESULT:` line to a board column.
+   When that column is Needs human, it also posts one comment on the issue (or PR) with the job id,
+   the `RESULT:` line and the run link (once per job id; input `explain_needs_human`, default on).
 5. The run keeps the log, the `transcript` artifact and the summary. The board item moves.
 
 `AIQ_ALLOWED_REPOS` limits which repos a control repo will target.

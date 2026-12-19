@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const RUN = "https://github.com/o/ctl/actions/runs/50359834004";
+
+// Fake gh: logs each call; `api <path> --paginate` prints $FAKE_SEEN (the ids of marker comments).
+function run(resultText, { seen = "", extra = [], ghFails = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-nh-"));
+  const log = path.join(dir, "calls.jsonl");
+  fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
+const fs=require("fs");const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
+if(${ghFails}){console.error("HTTP 403");process.exit(1)}
+if(a[0]==="api"&&a.includes("--paginate")){process.stdout.write(${JSON.stringify(seen)});process.exit(0)}
+process.exit(0);
+`);
+  fs.chmodSync(path.join(dir, "gh"), 0o755);
+  const result = path.join(dir, "result.json");
+  fs.writeFileSync(result, JSON.stringify({ type: "result", subtype: "success", result: resultText }));
+  const r = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "0", "--result", result, ...extra], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "out"), GITHUB_STEP_SUMMARY: path.join(dir, "s.md") },
+  });
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { r, calls };
+}
+const target = ["--repo", "o/r", "--issue", "4272", "--pr", "", "--job-id", "aiq-ship-4272-pickup-g1", "--run-url", RUN];
+const posts = (calls) => calls.filter((c) => c[0] === "api" && c.includes("POST"));
+
+test("a PARTIAL run posts one comment with the job id, the RESULT line and the run link", () => {
+  const line = "RESULT: PARTIAL commit 49a6d3a93 on issue-4272 is local only and unchecked";
+  const { r, calls } = run(`work…\n${line}`, { extra: target });
+  assert.equal(r.status, 0, r.stderr);
+  const p = posts(calls);
+  assert.equal(p.length, 1);
+  assert.ok(p[0].includes("repos/o/r/issues/4272/comments"));
+  const body = p[0].find((a) => a.startsWith("body="));
+  assert.match(body, /`aiq-ship-4272-pickup-g1`/);
+  assert.ok(body.includes(line));
+  assert.ok(body.includes(RUN));
+  assert.ok(body.includes(needsHumanMarker("aiq-ship-4272-pickup-g1")));
+});
+
+test("the same job id is only explained once", () => {
+  const { calls } = run("RESULT: BLOCKED needs-human=go", { seen: "123\n", extra: target });
+  assert.equal(posts(calls).length, 0);
+  assert.ok(calls.some((c) => c.some((a) => a.includes("aiq:needs-human job=aiq-ship-4272-pickup-g1"))));
+});
+
+test("Done, In review and Failed runs, and runs without --repo, post nothing", () => {
+  assert.equal(run("RESULT: PASS", { extra: target }).calls.length, 0);
+  assert.equal(run("RESULT: PARKED https://github.com/o/r/pull/9", { extra: target }).calls.length, 0);
+  assert.equal(run("RESULT: PARTIAL x").calls.length, 0);
+});
+
+test("a PR-only job comments on the PR; no job id falls back to the run id", () => {
+  const { calls } = run("RESULT: FAIL ci red", { extra: ["--repo", "o/r", "--issue", "", "--pr", "9", "--job-id", "", "--run-url", RUN] });
+  const p = posts(calls);
+  assert.ok(p[0].includes("repos/o/r/issues/9/comments"));
+  assert.ok(p[0].find((a) => a.startsWith("body=")).includes(needsHumanMarker("run-50359834004")));
+});
+
+test("a gh failure is a warning, not a failed step", () => {
+  const { r } = run("RESULT: PARTIAL x", { extra: target, ghFails: true });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /^::warning title=Needs-human comment failed::.*HTTP 403/m);
+});
+
+test("needsHumanComment fences agent text and names a missing RESULT line", () => {
+  const b = needsHumanComment({ jobId: "j1", why: "no RESULT: line", line: null, runUrl: RUN });
+  assert.match(b, /the agent gave no RESULT: line/);
+  const c = needsHumanComment({ jobId: "j1", why: "RESULT: FAIL", line: "RESULT: FAIL ```` @someone", runUrl: RUN });
+  assert.match(c, /^`````text$/m);
+});

@@ -3,11 +3,18 @@
 // and step outputs.
 //
 //   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>]
+//              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
+// With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
+// id, the RESULT line, the run link), so the board card explains itself. Idempotent per job id via a
+// hidden marker. Uses gh (GH_TOKEN if set, else the host login), like track-pr.mjs; a failed
+// comment is a warning, never a failed step.
 // Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason.
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import { knownFailure } from "../lib/failure.mjs";
+import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
 import { decideStatus, fmtDuration } from "../lib/stream-format.mjs";
 
 function arg(name) {
@@ -64,3 +71,38 @@ if (resultEvent?.result) {
 md += `\nFull transcript: the \`transcript\` artifact of this run (redacted stream-json).\n`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 console.log(`finish: ${decision.status} (${decision.why})`);
+
+if (decision.status === "Needs human") commentNeedsHuman();
+
+function commentNeedsHuman() {
+  const repo = arg("--repo");
+  if (!repo) return;
+  const number = arg("--issue") || arg("--pr");
+  const runUrl = arg("--run-url") ?? "";
+  const runId = runUrl.match(/\/runs\/(\d+)/)?.[1];
+  const jobId = arg("--job-id") || (runId ? `run-${runId}` : "");
+  try {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error("--repo must be owner/name");
+    if (!/^\d+$/.test(number ?? "")) throw new Error("--issue or --pr must be a number");
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(jobId)) throw new Error("no usable --job-id or --run-url");
+    if (runUrl && !/^https:\/\/[^\s]+$/.test(runUrl)) throw new Error("--run-url must be an https URL");
+    const path = `repos/${repo}/issues/${number}/comments`;
+    const marker = needsHumanMarker(jobId);
+    const seen = gh(["api", path, "--paginate", "--jq", `.[] | select(.body | contains(${JSON.stringify(marker)})) | .id`]);
+    if (seen.trim()) {
+      console.log(`finish: ${repo}#${number} already explains job ${jobId}`);
+      return;
+    }
+    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl });
+    gh(["api", "-X", "POST", path, "-f", `body=${body}`, "--silent"]);
+    console.log(`finish: explained Needs human on ${repo}#${number}`);
+  } catch (e) {
+    console.log(`::warning title=Needs-human comment failed::${String(e.message).replace(/\r?\n/g, " ")}`);
+  }
+}
+
+function gh(args) {
+  const res = spawnSync("gh", args, { encoding: "utf8" });
+  if (res.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${(res.stderr || res.stdout || "").trim().slice(0, 300)}`);
+  return res.stdout;
+}
