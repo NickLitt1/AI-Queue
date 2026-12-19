@@ -344,12 +344,12 @@ jobs:
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           ec="$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)"
-          explain=()
+          nh_args=()
           if [[ "$EXPLAIN" == true && ( -n "$ISSUE" || -n "$PR" ) ]]; then
-            explain=(--repo "$TARGET_REPO" --issue "$ISSUE" --pr "$PR" --job-id "$AIQ_JOB_ID"
+            nh_args=(--repo "$TARGET_REPO" --issue "$ISSUE" --pr "$PR" --job-id "$AIQ_JOB_ID"
               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           fi
-          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" "${explain[@]}"
+          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" "${nh_args[@]}"
 
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.
