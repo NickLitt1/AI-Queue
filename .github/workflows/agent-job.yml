@@ -99,6 +99,10 @@ on:
         description: "At the end: remove the job's working copy and build output, prune host caches and old agent sessions. The host caches themselves stay."
         type: boolean
         default: true
+      explain_needs_human:
+        description: "When a run ends in Needs human, post one comment on the issue (or PR) with the job id, the RESULT line and the run link, so the board card says why."
+        type: boolean
+        default: true
       track_prs:
         description: "Label PRs the agent opens (ai-queue) so the control repo's watcher wakes an agent when their CI fails."
         type: boolean
@@ -334,9 +338,18 @@ jobs:
         if: always()
         env:
           OUTCOME: ${{ steps.agent.outcome }}
+          EXPLAIN: ${{ inputs.explain_needs_human }}
+          # Same identity as Track PR: the App token with auth=app, else the host's gh login.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
+          [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           ec="$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)"
-          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME"
+          explain=()
+          if [[ "$EXPLAIN" == true && ( -n "$ISSUE" || -n "$PR" ) ]]; then
+            explain=(--repo "$TARGET_REPO" --issue "$ISSUE" --pr "$PR" --job-id "$AIQ_JOB_ID"
+              --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          fi
+          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" "${explain[@]}"
 
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.
