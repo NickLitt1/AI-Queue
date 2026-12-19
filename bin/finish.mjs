@@ -12,10 +12,10 @@
 // Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason.
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
 import { knownFailure } from "../lib/failure.mjs";
 import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
 import { decideStatus, fmtDuration } from "../lib/stream-format.mjs";
+import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
   const i = process.argv.indexOf(name);
@@ -102,7 +102,7 @@ function commentNeedsHuman() {
 }
 
 function gh(args) {
-  const res = spawnSync("gh", args, { encoding: "utf8" });
-  if (res.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${(res.stderr || res.stdout || "").trim().slice(0, 300)}`);
+  const res = runGh(["gh"], args);
+  if (res.status !== 0) throw new Error(ghFailure(res, `gh ${args.slice(0, 2).join(" ")}`));
   return res.stdout;
 }
