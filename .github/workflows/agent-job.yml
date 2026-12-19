@@ -386,8 +386,13 @@ jobs:
           export AIQ_ENDED_AT; AIQ_ENDED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           bash "$RUNNER_TEMP/aiq-hooks/finish.sh"
 
+      # Evidence, not the job's result: when the owner's Actions storage quota
+      # is spent ("Artifact storage quota has been hit", NickLitt1 2026-12-19,
+      # until the month resets) every run went red after the agent had passed
+      # and the board was already right. Warn instead of failing the run.
       - name: Upload transcript
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: transcript
