@@ -4,6 +4,17 @@
 # Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets): either the
 # target repo itself, or a private control repo whose jobs work on other repos (docs/architecture.md).
 # Never attach self-hosted runners to a public repo.
+#
+# Secrets a control repo can pass (all optional; unset = the runner host's own gh/git login):
+#   app_id, app_private_key  GitHub App. Checkout, the agent, Result (finish.mjs), Track PR and the
+#                            repo finish hook use a 1-hour installation token scoped to the target
+#                            repo; AIQ_LOGIN is the App's bot login.
+#   board_token              A token with only the `project` scope, for the user-owned Projects board
+#                            (App tokens can't reach one). Only the three board steps (Ready, Running,
+#                            final column) get it, never a step that runs agent or target-repo code
+#                            (so not with a gh_command wrapper either).
+# Without board_token the board steps use the host's gh login (or gh_command); without the App,
+# checkout, the agent, finish and track-pr do. With both set, no step needs a gh login on the host.
 name: agent-job
 
 on:
@@ -117,6 +128,9 @@ on:
         required: false
       app_private_key:
         required: false
+      board_token:
+        description: "Optional token with the `project` scope for the Projects board (a classic PAT with only `project`). Given as GH_TOKEN to the board steps only. Without it they use the host's gh login (or gh_command)."
+        required: false
     outputs:
       status:
         value: ${{ jobs.agent.outputs.status }}
@@ -159,6 +173,9 @@ jobs:
           OWNER: ${{ inputs.project_owner }}
           NUMBER: ${{ inputs.project_number }}
           FIELD: ${{ inputs.project_field }}
+          # Board steps only, and only with plain gh: a gh_command wrapper is target-repo code. Empty
+          # when unset; bin/board.mjs then drops it and gh uses the host login.
+          GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
         run: |
           [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
           if [[ "$ISSUE" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE"
@@ -281,6 +298,7 @@ jobs:
         working-directory: repo
         env:
           URL: ${{ steps.item.outputs.url }}
+          GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
         run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value Running
 
       - name: Dependencies
@@ -341,6 +359,7 @@ jobs:
           EXPLAIN: ${{ inputs.explain_needs_human }}
           # Same identity as Track PR: the App token with auth=app, else the host's gh login.
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           ec="$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)"
@@ -358,9 +377,12 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          # An installation token can't call GET /user, so name the bot whose markers count.
+          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
           MODEL: ${{ inputs.model }}
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
+          [[ -n "$AIQ_LOGIN" ]] || unset AIQ_LOGIN
           node "$AIQ_HOME/bin/track-pr.mjs" --repo "$TARGET_REPO" --result "$AIQ_OUT_DIR/result.json" --issue "$ISSUE" --model "$MODEL"
 
       # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
@@ -411,6 +433,7 @@ jobs:
         env:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
+          GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
         run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS"
 
       - name: Clean up

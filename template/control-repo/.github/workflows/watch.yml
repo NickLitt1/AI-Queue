@@ -38,3 +38,6 @@ jobs:
       stale_days: ${{ vars.AIQ_STALE_DAYS || '3' }}
       timezone: ${{ vars.AIQ_TZ || 'UTC' }}
       dry_run: ${{ inputs.dry_run || false }}
+    secrets:
+      # Optional: the board sweep moves items with this instead of the runner host's gh login.
+      board_token: ${{ secrets.AIQ_BOARD_TOKEN }}

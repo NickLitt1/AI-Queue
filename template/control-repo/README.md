@@ -34,6 +34,10 @@ In review / Needs human / Failed.
 | Secret | Meaning |
 |---|---|
 | `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
+| `AIQ_BOARD_TOKEN` | Optional classic PAT with only the `project` scope, for the Projects board (an App token can't reach a user-owned project). Only the board steps and the board sweep get it. Without it, they use the runner host's `gh` login. |
+
+With all three secrets set, no step in `agent.yml` needs a `gh` login on the runner host. The CI-wake
+watcher (`watch-prs.mjs`) still uses the host's `gh` login.
 
 ## CI wake
 

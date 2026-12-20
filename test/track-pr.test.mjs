@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-function setup(view, resultText) {
+function setup(view, resultText, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-track-"));
   const log = path.join(dir, "calls.jsonl");
   fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
@@ -21,7 +21,7 @@ process.exit(0);
   const result = path.join(dir, "result.json");
   fs.writeFileSync(result, JSON.stringify({ result: resultText }));
   const r = spawnSync("node", [path.join(root, "bin/track-pr.mjs"), "--repo", "o/r", "--result", result, "--issue", "12", "--model", "sonnet"], {
-    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: "" },
+    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: "", ...extraEnv },
   });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { r, calls };
@@ -41,4 +41,13 @@ test("an already tracked PR is left alone; no PR link means nothing to do", () =
   assert.ok(!calls.some((c) => (c[0] === "api" && c[1] === "-X") || c[1] === "comment"));
   ({ calls } = setup(tracked, "RESULT: PASS no PR"));
   assert.equal(calls.length, 0);
+});
+
+test("with an App token: AIQ_LOGIN names the bot, and its GraphQL comment login still counts", () => {
+  // gh pr view --json comments shows an App's comments as author.login "name", not "name[bot]".
+  const tracked = { state: "OPEN", labels: [{ name: "ai-queue" }], comments: [{ author: { login: "college-picks-bot" }, body: "<!-- aiq:origin issue=12 model=sonnet -->" }] };
+  const { r, calls } = setup(tracked, "RESULT: PARKED https://github.com/o/r/pull/9", { AIQ_LOGIN: "college-picks-bot[bot]" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!calls.some((c) => c[0] === "api" && c[1] === "user"), "an installation token can't call GET /user");
+  assert.ok(!calls.some((c) => c[1] === "comment"), "the bot's own marker is recognised; no second one");
 });

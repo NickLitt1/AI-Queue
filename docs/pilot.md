@@ -47,9 +47,11 @@ not rewritten, since an API edit would clear every item's value: add the missing
 project's field settings. It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
 default view uses `Status`. The API can create views but not edit or delete them.
 
-The token the job uses for board calls needs project access. The runner host's `gh` login needs the
-`project` scope (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper (e.g. a GitHub
-App bot) that has it.
+The token the job uses for board calls needs project access. Either pass the `board_token` secret
+(a classic PAT with only the `project` scope; a GitHub App installation token can't reach a
+user-owned project), or give the runner host's `gh` login the `project` scope
+(`gh auth refresh -s project`), or pass `gh_command` to use a wrapper that has it. `board_token` goes
+to the board steps only (Ready, Running, final column; the sweep in `watch.yml`), never to the agent.
 
 ### 2. Runner
 
@@ -91,6 +93,10 @@ jobs:
       model: ${{ inputs.model }}
       project_owner: <owner>
       project_number: "<number>"
+    secrets:                                         # all optional
+      app_id: ${{ secrets.AIQ_APP_ID }}              # agent, finish and track-pr act as the App
+      app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}
+      board_token: ${{ secrets.AIQ_BOARD_TOKEN }}    # board steps; else the host's gh login
 ```
 
 Dispatch: `gh workflow run agent.yml -R <owner>/<repo> -f issue=123`.

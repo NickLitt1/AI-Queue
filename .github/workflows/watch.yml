@@ -48,6 +48,10 @@ on:
       dry_run:
         type: boolean
         default: false
+    secrets:
+      board_token:
+        description: "Optional token with the `project` scope (as in agent-job.yml). Given as GH_TOKEN to the board sweep only; unset = the host's gh login."
+        required: false
 
 permissions:
   contents: read
@@ -94,6 +98,8 @@ jobs:
           P_MAP: ${{ inputs.projects }}
           STALE_DAYS: ${{ inputs.stale_days }}
           AIQ_TZ: ${{ inputs.timezone }}
+          # Empty when unset; board-sweep.mjs then drops it and gh uses the host login.
+          GH_TOKEN: ${{ secrets.board_token }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           # shellcheck disable=SC2086  # $DRY is empty or one flag

@@ -12,7 +12,8 @@
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
-# the runner host's login.
+# the runner host's login. Optional secret AIQ_BOARD_TOKEN (a classic PAT with only the `project`
+# scope): the board steps use it instead of the runner host's gh login.
 name: agent
 run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}"
 
@@ -83,3 +84,4 @@ jobs:
     secrets:
       app_id: ${{ secrets.AIQ_APP_ID }}
       app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}
+      board_token: ${{ secrets.AIQ_BOARD_TOKEN }}

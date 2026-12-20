@@ -45,7 +45,11 @@ commits and PR land in the public repo, as with any contributor.
      git/`gh` login, reusing an earlier clone.
    - `app`: secrets `AIQ_APP_ID` / `AIQ_APP_PRIVATE_KEY` are set. A 1-hour installation token scoped
      to the target repo is used for checkout, git push and `gh`, so the agent acts as your App. This
-     is the recommended setup once more than one person or machine is involved.
+     is the recommended setup once more than one person or machine is involved. `finish.mjs` and
+     `track-pr.mjs` use the same token, with `AIQ_LOGIN` set to the App's `<slug>[bot]` login.
+   - Board steps (Ready, Running, final column, and the sweep in `watch.yml`) get secret
+     `board_token` (`AIQ_BOARD_TOKEN`, a classic PAT with only the `project` scope) as `GH_TOKEN` when
+     it is set; no other step does. Unset, they use the host's `gh` login as before.
 4. `bin/run-agent.sh` runs the agent. `bin/format-stream.mjs` shows a readable, redacted live log and
    keeps the full redacted transcript. `bin/finish.mjs` maps the `RESULT:` line to a board column.
    When that column is Needs human, it also posts one comment on the issue (or PR) with the job id,
