@@ -7,6 +7,12 @@ const a = process.argv.slice(2);
 st.calls.push(a.join(" "));
 const opt = (n) => a[a.indexOf(n) + 1];
 let out = "";
+if (a[0] === "api" && a[1] === "graphql" && a.includes("--input")) {
+  out = JSON.stringify(graphql(JSON.parse(fs.readFileSync(0, "utf8"))));
+  fs.writeFileSync(file, JSON.stringify(st));
+  process.stdout.write(out);
+  process.exit(0);
+}
 if (a[0] !== "project") process.exit(9);
 switch (a[1]) {
   case "list": out = JSON.stringify({ projects: st.projects }); break;
@@ -32,3 +38,56 @@ switch (a[1]) {
 }
 fs.writeFileSync(file, JSON.stringify(st));
 process.stdout.write(out);
+
+// `gh api graphql --input -` for setup-board's Agent options. Projects get ids on first use:
+// PVT_<n>, F_<field name>, O_<k> for options; items are { id, values: { <field name>: optionId } }.
+// Every request is kept in st.graphql. updateProjectV2Field behaves like GitHub's: options sent with
+// their id keep it, the rest get new ids, and items on an option that's gone lose their value.
+// st.changeAfterUpdate ({ itemId: optionName | null }) then changes values, to test the rollback.
+function graphql({ query, variables: v }) {
+  (st.graphql ??= []).push({ query, variables: v });
+  st.nextId ??= 100;
+  for (const p of st.projects) {
+    p.id ??= `PVT_${p.number}`;
+    p.items ??= [];
+    for (const f of p.fields) {
+      f.id ??= `F_${f.name}`;
+      for (const o of f.options ?? []) { o.id ??= `O_${st.nextId++}`; o.color ??= "GRAY"; o.description ??= ""; }
+    }
+  }
+  const fieldById = (id) => { for (const p of st.projects) for (const f of p.fields) if (f.id === id) return [p, f]; return []; };
+  if (query.includes("updateProjectV2Field(")) {
+    const [p, f] = fieldById(v.input.fieldId);
+    f.options = v.input.singleSelectOptions.map((o) => ({ ...o, id: o.id ?? `O_${st.nextId++}` }));
+    const ids = new Set(f.options.map((o) => o.id));
+    for (const it of p.items) if (it.values?.[f.name] && !ids.has(it.values[f.name])) delete it.values[f.name];
+    for (const [itemId, name] of Object.entries(st.changeAfterUpdate ?? {})) {
+      const it = p.items.find((x) => x.id === itemId);
+      if (name === null) delete it.values[f.name];
+      else (it.values ??= {})[f.name] = f.options.find((o) => o.name === name).id;
+    }
+    return { data: { updateProjectV2Field: { projectV2Field: { id: f.id } } } };
+  }
+  if (query.includes("updateProjectV2ItemFieldValue(") || query.includes("clearProjectV2ItemFieldValue(")) {
+    const [p, f] = fieldById(v.input.fieldId);
+    const it = p.items.find((x) => x.id === v.input.itemId);
+    it.values ??= {};
+    if (query.includes("clear")) delete it.values[f.name];
+    else it.values[f.name] = v.input.value.singleSelectOptionId;
+    return { data: { x: { projectV2Item: { id: it.id } } } };
+  }
+  const p = st.projects.find((x) => x.number === v.n);
+  if (!p) return { data: { repositoryOwner: null } };
+  const f = p.fields.find((x) => x.name === v.f);
+  if (query.includes("items(")) {
+    const start = v.after ? Number(v.after) : 0;
+    const page = p.items.slice(start, start + 100);
+    const nodes = page.map((it) => {
+      const o = f?.options?.find((x) => x.id === it.values?.[v.f]);
+      return { id: it.id, fieldValueByName: o ? { name: o.name, optionId: o.id } : null };
+    });
+    const end = start + page.length;
+    return { data: { repositoryOwner: { projectV2: { items: { pageInfo: { hasNextPage: end < p.items.length, endCursor: String(end) }, nodes } } } } };
+  }
+  return { data: { repositoryOwner: { projectV2: { id: p.id, field: f ? { id: f.id, name: f.name, options: f.options } : null } } } };
+}

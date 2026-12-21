@@ -7,16 +7,24 @@
 //   setup-board.mjs --owner <login> (--number <n> | --create "<title>") [--field Agent]
 //                   [--link-repo owner/name] [--dry-run]
 //
-// Uses only `gh project ...` subcommands. Needs a gh login with the `project` scope
+// Uses `gh project ...` and `gh api graphql`. Needs a gh login with the `project` scope
 // (`gh auth refresh -s project`). AIQ_GH overrides the gh command (split on spaces).
-// An existing field that lacks some columns is reported, not changed: editing a single-select's
-// options through the API replaces them, which would clear the column on every item.
+// An existing field that lacks some columns gets them appended (#49). updateProjectV2Field replaces
+// the whole option list, so every existing option is sent back unchanged, in order and with its id:
+// options keep their values when sent back with their ids (only an option sent without its id gets a
+// new id, and the items on it lose their value). Every item's value is snapshotted first and compared
+// afterwards; any change is restored by option name and the run exits non-zero.
 import { spawnSync } from "node:child_process";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
-// New columns go at the end: an existing board keeps its options, and setup-board only reports the
-// missing ones (Blocked came with #43).
+// New columns go at the end: an existing board keeps its options in order, and setup-board appends
+// the missing ones after them (Blocked came with #43).
 export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed", "Blocked"];
+/** The color a column gets when setup-board appends it to an existing field. */
+export const COLUMN_COLORS = {
+  Ready: "BLUE", Running: "YELLOW", "In review": "PURPLE", "Needs human": "ORANGE",
+  "Time gated": "GRAY", Done: "GREEN", Failed: "RED", Blocked: "PINK",
+};
 export const GATE_FIELD = "Gated until";
 
 function arg(name) {
@@ -41,8 +49,8 @@ if (!number === !createTitle) fail("give exactly one of --number or --create");
 if (number && !/^\d+$/.test(number)) fail("--number must be a number");
 if (linkRepo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(linkRepo)) fail("--link-repo must be owner/name");
 
-function gh(args) {
-  const r = runGh(ghCmd, args);
+function gh(args, opts = {}) {
+  const r = runGh(ghCmd, args, opts);
   if (r.status !== 0) {
     if (r.error || r.status === null) throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")} failed`));
     const err = (r.stderr || r.stdout || "").trim();
@@ -50,6 +58,83 @@ function gh(args) {
     throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${err.slice(0, 400)}${hint}`);
   }
   return r.stdout;
+}
+
+/** One GraphQL call; the request goes on stdin so option lists and ids stay off the command line. */
+function graphql(query, variables) {
+  const out = gh(["api", "graphql", "--input", "-"], { input: JSON.stringify({ query, variables }) });
+  const j = JSON.parse(out);
+  if (j.errors?.length) throw new Error(`graphql: ${j.errors.map((e) => e.message).join("; ").slice(0, 400)}`);
+  return j.data;
+}
+
+// repositoryOwner(login:) ... on ProjectV2Owner reaches user- and organization-owned projects alike;
+// user(login:) alone fails for an organization (NickLitt1 is one).
+const OPTIONS_Q = `query($o:String!,$n:Int!,$f:String!){ repositoryOwner(login:$o){ ... on ProjectV2Owner { projectV2(number:$n){
+  id field(name:$f){ ... on ProjectV2SingleSelectField { id name options { id name color description } } } } } } }`;
+const ITEMS_Q = `query($o:String!,$n:Int!,$f:String!,$after:String){ repositoryOwner(login:$o){ ... on ProjectV2Owner { projectV2(number:$n){
+  items(first:100, after:$after){ pageInfo { hasNextPage endCursor }
+    nodes { id fieldValueByName(name:$f){ ... on ProjectV2ItemFieldSingleSelectValue { name optionId } } } } } } } }`;
+const UPDATE_FIELD_M = `mutation($input:UpdateProjectV2FieldInput!){ updateProjectV2Field(input:$input){ projectV2Field { ... on ProjectV2SingleSelectField { id } } } }`;
+const SET_VALUE_M = `mutation($input:UpdateProjectV2ItemFieldValueInput!){ updateProjectV2ItemFieldValue(input:$input){ projectV2Item { id } } }`;
+const CLEAR_VALUE_M = `mutation($input:ClearProjectV2ItemFieldValueInput!){ clearProjectV2ItemFieldValue(input:$input){ projectV2Item { id } } }`;
+
+function readField() {
+  const p = graphql(OPTIONS_Q, { o: owner, n: Number(number), f: fieldName })?.repositoryOwner?.projectV2;
+  if (!p?.field?.id) throw new Error(`could not read field ${fieldName} of project ${owner}#${number}`);
+  return { projectId: p.id, field: p.field };
+}
+
+/** itemId → option name (null when the item has no value), every item, 100 per page. */
+function snapshot() {
+  const values = new Map();
+  let after = null;
+  for (;;) {
+    const items = graphql(ITEMS_Q, { o: owner, n: Number(number), f: fieldName, after })?.repositoryOwner?.projectV2?.items;
+    if (!items) throw new Error(`could not read the items of project ${owner}#${number}`);
+    for (const it of items.nodes) values.set(it.id, it.fieldValueByName?.name ?? null);
+    if (!items.pageInfo.hasNextPage) return values;
+    after = items.pageInfo.endCursor;
+  }
+}
+
+/**
+ * Appends the missing COLUMNS to the field. Existing options go back unchanged (id, name, color,
+ * description) and in order; new ones have no id, a color from COLUMN_COLORS and an empty
+ * description. Throws, after restoring, if any item's value changed.
+ */
+function addColumns() {
+  const { projectId, field } = readField();
+  const have = new Set(field.options.map((o) => o.name.toLowerCase()));
+  const missing = COLUMNS.filter((c) => !have.has(c.toLowerCase()));
+  if (!missing.length) return console.log(`setup-board: field ${fieldName} has every column`);
+  const before = snapshot();
+  const options = [
+    ...field.options.map((o) => ({ id: o.id, name: o.name, color: o.color, description: o.description ?? "" })),
+    ...missing.map((name) => ({ name, color: COLUMN_COLORS[name] ?? "GRAY", description: "" })),
+  ];
+  graphql(UPDATE_FIELD_M, { input: { fieldId: field.id, singleSelectOptions: options } });
+  const after = snapshot();
+  const changed = [...before].filter(([id, name]) => after.has(id) && after.get(id) !== name);
+  if (!changed.length) {
+    console.log(`setup-board: added to field ${fieldName}: ${missing.join(", ")} (${before.size} item values unchanged)`);
+    return;
+  }
+  // Restore each changed item by option name from the snapshot.
+  const byName = new Map(readField().field.options.map((o) => [o.name, o.id]));
+  const lines = [];
+  for (const [itemId, name] of changed) {
+    let restored = "restored";
+    try {
+      if (name === null) graphql(CLEAR_VALUE_M, { input: { projectId, itemId, fieldId: field.id } });
+      else if (!byName.has(name)) restored = "NOT restored: option gone";
+      else graphql(SET_VALUE_M, { input: { projectId, itemId, fieldId: field.id, value: { singleSelectOptionId: byName.get(name) } } });
+    } catch (e) {
+      restored = `NOT restored: ${String(e.message).slice(0, 120)}`;
+    }
+    lines.push(`${itemId}: ${name ?? "(none)"} -> ${after.get(itemId) ?? "(none)"} (${restored})`);
+  }
+  throw new Error(`adding ${missing.join(", ")} to field ${fieldName} changed ${changed.length} of ${before.size} item values:\n  ${lines.join("\n  ")}`);
 }
 
 /**
@@ -114,9 +199,9 @@ try {
   } else {
     const have = new Set((field.options ?? []).map((o) => o.name.toLowerCase()));
     const missing = COLUMNS.filter((c) => !have.has(c.toLowerCase()));
-    if (missing.length) {
-      console.log(`setup-board: WARNING field ${fieldName} lacks: ${missing.join(", ")}. Add them in the project's field settings (not changed here: an API edit would clear every item's value).`);
-    } else console.log(`setup-board: field ${fieldName} has every column`);
+    if (!missing.length) console.log(`setup-board: field ${fieldName} has every column`);
+    else if (dryRun) console.log(`setup-board: would add to field ${fieldName}: ${missing.join(", ")} (existing options sent back with their ids, so their values stay)`);
+    else addColumns();
   }
 
   // Time gated: the date the gate opens. Adding a field never touches existing values.
