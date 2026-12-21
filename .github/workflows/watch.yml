@@ -50,7 +50,7 @@ on:
         default: false
     secrets:
       board_token:
-        description: "Optional token with the `project` scope (as in agent-job.yml). Given as GH_TOKEN to the board sweep only; unset = the host's gh login."
+        description: "Optional token (as in agent-job.yml; with `repo`, it also lets the PR watcher read PRs and dispatch fix rounds). Given as GH_TOKEN to the PR watcher and the board sweep, which run only AI-Queue code; unset = the host's gh login."
         required: false
 
 permissions:
@@ -82,6 +82,8 @@ jobs:
           P_NUMBER: ${{ inputs.project_number }}
           P_FIELD: ${{ inputs.project_field }}
           P_MAP: ${{ inputs.projects }}
+          # AI-Queue code only (no agent or target-repo code). Empty when unset: the host's gh login.
+          GH_TOKEN: ${{ secrets.board_token }}
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           # shellcheck disable=SC2086  # $DRY is empty or one flag

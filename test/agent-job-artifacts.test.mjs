@@ -58,10 +58,10 @@ test("agent-job.yml: Result and Track PR use the App token and its bot login", (
   }
 });
 
-test("watch.yml: board_token goes to the board sweep step only", () => {
+test("watch.yml: board_token goes to the PR watcher and the board sweep only", () => {
   const w = readFileSync(new URL("../.github/workflows/watch.yml", import.meta.url), "utf8");
   const using = steps(w).filter((s) => s.text.includes("secrets.board_token")).map((s) => s.name);
-  assert.deepEqual(using, ["Move finished items to Done"]);
+  assert.deepEqual(using, ["Watch agent PRs", "Move finished items to Done"]);
 });
 
 test("control-repo template passes AIQ_BOARD_TOKEN as board_token", () => {

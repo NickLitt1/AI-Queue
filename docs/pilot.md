@@ -48,7 +48,7 @@ project's field settings. It also adds a Board view with columns by `Agent` ("Ag
 default view uses `Status`. The API can create views but not edit or delete them.
 
 The token the job uses for board calls needs project access. Either pass the `board_token` secret
-(a classic PAT with only the `project` scope; a GitHub App installation token can't reach a
+(a classic PAT with `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues; gh's project commands insist on `read:org` and `read:discussion`; a GitHub App installation token can't reach a
 user-owned project), or give the runner host's `gh` login the `project` scope
 (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper that has it. `board_token` goes
 to the board steps only (Ready, Running, final column; the sweep in `watch.yml`), never to the agent.
