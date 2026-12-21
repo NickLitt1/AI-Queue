@@ -105,9 +105,35 @@ they dispatch, and a job that started under pace finishes even if it goes over.
 
 `runner/install-governor.sh` installs a timer (every 3 min) that runs the repo owner's **pace
 command** (prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`; College
-Picks: `scripts/aiq-pace/pace-cap.mjs`) and writes the board header (the project's short
+Picks: `scripts/aiq-pace/pace-cap.mjs`) and works out the board header (the project's short
 description), with times in the zone chosen at install (`--timezone`, default the host's):
 `Claude +0.1 · paused · slot ~4:05 PM EST · runners 2/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
+
+The governor makes **no GitHub call** (#46). A host `gh` login readable by every agent job is what
+it used to need, and there is no token on the host it could use instead. So it splits in two:
+
+- **On the host** (`bin/governor.mjs`, the timer): pace, which runner services listen, and the
+  state file `~/.local/state/ai-queue/governor.json`. Its `wants` records the `aiq-paused` label
+  each runner should carry (runner id from the unit's `.runner` file), the boards for the header
+  and the `fleet` to count.
+- **In the `watch` job** (`bin/governor-apply.mjs`, step "Apply the runner governor"): it reads that
+  file on its `aiq-control` runner (so that runner must be on the governor's host; input
+  `governor_state` names another path) and, with `board_token`, adds or removes `aiq-paused` where
+  it has to change, counts the fleet's runners and writes the header, "as of" the governor's tick.
+  Unset `board_token`: the host's `gh` login, as before. Labels need `repo` on the token (admin on
+  the control repo), the header `project`.
+
+A local file is the one place both sides reach with no token. The file is writable by the host
+user, agent jobs included, so the step only does what the governor could ask for: the
+`aiq-paused` label and no other, on the control repo's runners only, and the header only on boards
+of the watch job's `project_owner`. A file older than 30 minutes (the governor stopped) changes
+nothing. Labels and header now lag the governor by up to one watch run (~10 min, longer when
+GitHub's cron is late and the host timer can't dispatch). That is safe: `aiq-paused` routes no
+job (`runs-on` matches the labels a job asks for, and no job asks for it; a stopped runner takes
+nothing anyway), it only tells monitoring a pace stop from an outage. In the gap a pace-stopped
+runner can look down for one watch interval, so monitoring that pages on an unlabelled offline
+runner should wait 15 minutes first. By default (`manageRunners` off) nothing is ever paused and
+the step only clears stale labels.
 
 To see it while you look at the board, open the project's status update panel (the project
 details pane on the right of the board) and pin it; GitHub shows the short description there and
@@ -117,6 +143,22 @@ Opt-in (`"manageRunners": true` in its config): also stop idle runners over the 
 `aiq-paused` so monitoring can skip them, and start them again, for a setup whose dispatchers
 don't check pace. Busy runners are never stopped. Off by default: stopped runners look like
 outages to monitoring.
+
+## What still needs a `gh` login on the runner host
+
+The goal is nothing. With secrets `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` and `AIQ_BOARD_TOKEN`
+(`project`, `repo`, `read:org`, `read:discussion`) set:
+
+| Part | Host login? |
+|---|---|
+| Agent jobs (`agent.yml`): checkout, push, board steps, finish, track-pr | No |
+| `watch` job: PR watcher, board sweep, governor labels and header | No |
+| Governor timer (`aiq-governor`) | No (#46) |
+| Watch timer (`install-watch-timer.sh`: `gh workflow run watch.yml`) | **Yes.** Without it, `watch` runs only on GitHub's best-effort cron |
+| One-off setup by a person: `install-runner.sh` (registration token), `install-watch-timer.sh`, `new-control-repo.sh`, `setup-board.mjs` | Yes, while you run it; log out after |
+
+Without the App secrets, agent jobs push and clone with the host login (`host` mode); without
+`AIQ_BOARD_TOKEN`, the board steps, the `watch` job and the governor's labels and header use it.
 
 ## CI wake: agents find out when their PR fails
 

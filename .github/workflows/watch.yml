@@ -45,12 +45,16 @@ on:
         description: "IANA time zone whose date decides when a Gated until date has come (Time gated column)."
         type: string
         default: "UTC"
+      governor_state:
+        description: "The runner governor's state file on the watcher's host (default ~/.local/state/ai-queue/governor.json). The job applies the aiq-paused runner labels and board header recorded there; no file = nothing to do."
+        type: string
+        default: ""
       dry_run:
         type: boolean
         default: false
     secrets:
       board_token:
-        description: "Optional token (as in agent-job.yml; with `repo`, it also lets the PR watcher read PRs and dispatch fix rounds). Given as GH_TOKEN to the PR watcher and the board sweep, which run only AI-Queue code; unset = the host's gh login."
+        description: "Optional token (as in agent-job.yml; with `repo`, it also lets the PR watcher read PRs and dispatch fix rounds, and the governor step set runner labels). Given as GH_TOKEN to the PR watcher, the board sweep and the governor step, which run only AI-Queue code; unset = the host's gh login."
         required: false
 
 permissions:
@@ -107,3 +111,16 @@ jobs:
           # shellcheck disable=SC2086  # $DRY is empty or one flag
           node aiq/bin/board-sweep.mjs --owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" \
             --stale-days "$STALE_DAYS" $DRY
+
+      - name: Apply the runner governor (aiq-paused labels, board header)
+        if: ${{ !cancelled() }}
+        env:
+          STATE: ${{ inputs.governor_state }}
+          P_OWNER: ${{ inputs.project_owner }}
+          # AI-Queue code only. Empty when unset: the host's gh login (#46: the governor itself on
+          # the host makes no GitHub call, so the host needs no gh login for it).
+          GH_TOKEN: ${{ secrets.board_token }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086  # $DRY is empty or one flag
+          node aiq/bin/governor-apply.mjs --control "$GITHUB_REPOSITORY" --owner "$P_OWNER" --state "$STATE" $DRY

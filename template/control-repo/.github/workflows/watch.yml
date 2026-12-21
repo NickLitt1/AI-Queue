@@ -4,7 +4,9 @@
 # label from a PR to stop it there.
 #
 # Runs on a light runner labelled aiq-control (AIQ_CONTROL_LABELS), so it never waits behind an
-# agent job.
+# agent job. It also applies the runner governor's aiq-paused labels and board header from the
+# governor's state file on that runner's host (runner/install-governor.sh), so the governor needs
+# no gh login.
 #
 #   gh workflow run watch.yml -f dry_run=true     # see what it would do
 name: watch
@@ -39,5 +41,6 @@ jobs:
       timezone: ${{ vars.AIQ_TZ || 'UTC' }}
       dry_run: ${{ inputs.dry_run || false }}
     secrets:
-      # Optional: the board sweep moves items with this instead of the runner host's gh login.
+      # Optional: the PR watcher, board sweep and governor step use this instead of the runner
+      # host's gh login (with `repo`, `project`, `read:org`, `read:discussion`).
       board_token: ${{ secrets.AIQ_BOARD_TOKEN }}

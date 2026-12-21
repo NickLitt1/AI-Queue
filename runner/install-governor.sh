@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Install the runner governor on this host: a systemd user timer that runs bin/governor.mjs, which
-# sets how many agent runners listen from your pace command and writes the board header.
+# sets how many agent runners listen from your pace command and records the board header and the
+# aiq-paused runner labels it wants. It makes no GitHub call and needs no gh login (#46): the
+# control repo's watch job applies the labels and header (bin/governor-apply.mjs), so that job's
+# aiq-control runner must be on this host.
 #
 #   runner/install-governor.sh --pace 'node /path/pace-cap.mjs' [--pace-cwd DIR] \
 #     --group claude=aiq-runner-host-agent-1,aiq-runner-host-agent-2 [--group grok=...] \
@@ -43,7 +46,6 @@ fi
 [[ -n "$PACE" && ${#AI_GROUPS[@]} -gt 0 ]] || { echo "install-governor: --pace and at least one --group are required" >&2; exit 2; }
 [[ "$EVERY" =~ ^[0-9]+(s|min)$ ]] || { echo "install-governor: --every like 3min" >&2; exit 2; }
 NODE="$(command -v node)" || { echo "install-governor: node not on PATH" >&2; exit 1; }
-GH_DIR="$(dirname "$(command -v gh)")" || { echo "install-governor: gh not on PATH" >&2; exit 1; }
 
 CONFIG="$HOME/.config/ai-queue/governor.json"
 mkdir -p "$(dirname "$CONFIG")"
@@ -81,7 +83,7 @@ Description=AI-Queue runner governor (pace -> listening runners, board header)
 
 [Service]
 Type=oneshot
-Environment=PATH=$(dirname "$NODE"):$GH_DIR:/usr/bin:/bin
+Environment=PATH=$(dirname "$NODE"):/usr/bin:/bin
 ExecStart=$NODE $HERE/bin/governor.mjs --config $CONFIG
 UNIT
 cat > "$UNIT_DIR/aiq-governor.timer" <<UNIT
@@ -100,3 +102,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now aiq-governor.timer
 echo "install-governor: aiq-governor.timer every $EVERY. Dry run: node $HERE/bin/governor.mjs --dry-run"
 echo "install-governor: the header is each board's short description; pin the board's status update panel to keep it in view."
+echo "install-governor: the control repo's watch job writes the header and runner labels (every ~10 min, with secret AIQ_BOARD_TOKEN); it needs an aiq-control runner on this host."

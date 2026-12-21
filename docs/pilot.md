@@ -51,7 +51,13 @@ The token the job uses for board calls needs project access. Either pass the `bo
 (a classic PAT with `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues; gh's project commands insist on `read:org` and `read:discussion`; a GitHub App installation token can't reach a
 user-owned project), or give the runner host's `gh` login the `project` scope
 (`gh auth refresh -s project`), or pass `gh_command` to use a wrapper that has it. `board_token` goes
-to the board steps only (Ready, Running, final column; the sweep in `watch.yml`), never to the agent.
+to the board steps only (Ready, Running, final column; the sweep, PR watcher and governor step in
+`watch.yml`), never to the agent.
+
+What still needs a `gh` login on the runner host is listed in
+[architecture](architecture.md#what-still-needs-a-gh-login-on-the-runner-host): with the App and
+`board_token` secrets set, only the watch timer (`install-watch-timer.sh`) and one-off setup. The
+runner governor makes no GitHub call; the `watch` job applies its runner labels and board header.
 
 ### 2. Runner
 
