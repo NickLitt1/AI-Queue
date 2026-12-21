@@ -9,7 +9,8 @@
 #   app_id, app_private_key  GitHub App. Checkout, the agent, Result (finish.mjs), Track PR and the
 #                            repo finish hook use a 1-hour installation token scoped to the target
 #                            repo; AIQ_LOGIN is the App's bot login.
-#   board_token              A token with only the `project` scope, for the user-owned Projects board
+#   board_token              A classic PAT for the user-owned Projects board: `project`, plus `repo`,
+#                            `read:org` and `read:discussion` when it holds private-repo issues
 #                            (App tokens can't reach one). Only the three board steps (Ready, Running,
 #                            final column) get it, never a step that runs agent or target-repo code
 #                            (so not with a gh_command wrapper either).
@@ -129,7 +130,7 @@ on:
       app_private_key:
         required: false
       board_token:
-        description: "Optional token with the `project` scope for the Projects board (a classic PAT with only `project`). Given as GH_TOKEN to the board steps only. Without it they use the host's gh login (or gh_command)."
+        description: "Optional token with the `project` scope for the Projects board (a classic PAT with `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues). Given as GH_TOKEN to the board steps only. Without it they use the host's gh login (or gh_command)."
         required: false
     outputs:
       status:
