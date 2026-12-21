@@ -58,10 +58,11 @@ test("agent-job.yml: Result and Track PR use the App token and its bot login", (
   }
 });
 
-test("watch.yml: board_token goes to the PR watcher and the board sweep only", () => {
+test("watch.yml: board_token goes to the PR watcher, the board sweep and the governor step only (all AI-Queue code)", () => {
   const w = readFileSync(new URL("../.github/workflows/watch.yml", import.meta.url), "utf8");
   const using = steps(w).filter((s) => s.text.includes("secrets.board_token")).map((s) => s.name);
-  assert.deepEqual(using, ["Watch agent PRs", "Move finished items to Done"]);
+  assert.deepEqual(using, ["Watch agent PRs", "Move finished items to Done", "Apply the runner governor (aiq-paused labels, board header)"]);
+  for (const s of steps(w).filter((x) => x.text.includes("secrets.board_token"))) assert.match(s.text, /node aiq\/bin\/[a-z-]+\.mjs /, s.name);
 });
 
 test("control-repo template passes AIQ_BOARD_TOKEN as board_token", () => {

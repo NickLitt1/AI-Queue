@@ -36,8 +36,14 @@ In review / Needs human / Failed.
 | `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
 | `AIQ_BOARD_TOKEN` | Optional classic PAT for the Projects board (an App token can't reach a user-owned project): `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues. Only the board steps and the `watch` job (PR watcher and board sweep, AI-Queue code only) get it; with `repo` the watcher needs no host login. Without it, they use the runner host's `gh` login. |
 
-With all three secrets set, no step in `agent.yml` needs a `gh` login on the runner host. The CI-wake
-watcher (`watch-prs.mjs`) still uses the host's `gh` login.
+With all three secrets set, no step in `agent.yml` or `watch.yml` needs a `gh` login on the runner
+host, and neither does the runner governor (it makes no GitHub call; `watch.yml` applies its
+`aiq-paused` labels and board header). What still needs one:
+
+- the watch timer (`runner/install-watch-timer.sh` runs `gh workflow run watch.yml`); without a
+  login, `watch.yml` runs only on GitHub's best-effort cron;
+- one-off setup while you run it: `install-runner.sh` (registration token),
+  `install-watch-timer.sh`, `new-control-repo.sh`, `setup-board.mjs`.
 
 ## CI wake
 
@@ -53,3 +59,9 @@ a fix round when CI fails or the branch conflicts: at most one round per commit 
 Install with AI-Queue's `runner/install-runner.sh --repo <this-repo> --name <host>-agent-N`. One
 runner is one concurrent job. The watcher needs one light runner too:
 `--name <host>-control-1 --labels aiq-control` (it only runs short `gh` calls). A job can target any repo, because it clones the target itself.
+
+With the runner governor (`runner/install-governor.sh`), put the `aiq-control` runner on the
+governor's host: `watch.yml` reads the governor's state file there
+(`~/.local/state/ai-queue/governor.json`) and sets the runners' `aiq-paused` label and the board
+header from it, with `AIQ_BOARD_TOKEN` (labels need its `repo` scope). Only boards of
+`AIQ_PROJECT_OWNER` get the header.

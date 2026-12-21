@@ -7,6 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+// Inside an agent job the test's own env has the job's AIQ_* (prompt, skill, PR url...): drop them,
+// so each test sees only what it sets.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AIQ_")));
 
 /** Runs run-agent.sh with a fake `claude` that just saves its stdin (the prompt). */
 function prompt(env, files = {}) {
@@ -24,7 +27,7 @@ function prompt(env, files = {}) {
   fs.chmodSync(path.join(bin, "claude"), 0o755);
   const r = spawnSync("bash", [path.join(root, "bin/run-agent.sh")], {
     cwd: repo, encoding: "utf8",
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, AIQ_OUT_DIR: path.join(dir, "out"), AIQ_TARGET_REPO: "o/r", ...env },
+    env: { ...baseEnv, PATH: `${bin}:${process.env.PATH}`, AIQ_OUT_DIR: path.join(dir, "out"), AIQ_TARGET_REPO: "o/r", ...env },
   });
   return { r, text: fs.existsSync(saved) ? fs.readFileSync(saved, "utf8") : "" };
 }

@@ -21,6 +21,12 @@
  * "fleet": count an AI's runners for the header from GitHub (every host's runners with that label
  * on that repo) instead of this host's units, so a header written from one host covers them all.
  *
+ * No GitHub calls (#46): the governor needs no gh login on the host. Each tick it writes the state
+ * file, including "wants": the paused label each runner should carry, the boards for the header
+ * and the fleet to count. The control repo's watch job, on an aiq-control runner on this same host,
+ * applies them with its board_token (bin/governor-apply.mjs), so labels and header lag the
+ * governor by up to one watch interval (~10 min).
+ *
  * By default the governor only reports: runners stay listening all the time (an idle runner costs
  * no AI usage; a job only runs when something dispatches one), pace is enforced where work is
  * dispatched, and a job that started under pace finishes even if it goes over. With
@@ -29,11 +35,11 @@
  * A pace command that fails or prints nothing usable changes no runner (fail safe: no start, no
  * stop) and the header says pace is unknown.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PAUSED_LABEL, fleetCounts, headerText, pausedUnits, plan } from "../lib/governor.mjs";
+import { PAUSED_LABEL, headerText, pausedUnits, plan } from "../lib/governor.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
 const home = os.homedir();
@@ -91,22 +97,14 @@ function runnerIdentity(name) {
 /**
  * PAUSED_LABEL on the runner while the governor keeps it stopped for pace, off otherwise, so
  * monitoring can tell a pace stop from a runner that's down (a stopped runner without the label
- * should page). Only calls the API when the label has to change.
+ * should page). The governor only records it (wants.labels in the state file); the control repo's
+ * watch job applies it with board_token (bin/governor-apply.mjs), so this host needs no gh login.
  */
-function syncPausedLabel(unit, paused, ai) {
+const wantLabels = [];
+function wantPausedLabel(unit, paused, ai) {
   const who = runnerIdentity(unit);
   if (!who) return log(`${ai}: ${unit}: no .runner identity; ${PAUSED_LABEL} label not managed`);
-  const gh = (args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
-  try {
-    const has = JSON.parse(gh(["api", `repos/${who.repo}/actions/runners/${who.id}`])).labels.some((l) => l.name === PAUSED_LABEL);
-    if (has === paused) return;
-    actions.push(`${ai}: ${paused ? "add" : "remove"} ${PAUSED_LABEL} on ${unit}`);
-    if (dryRun) return;
-    if (paused) gh(["api", "-X", "POST", `repos/${who.repo}/actions/runners/${who.id}/labels`, "-f", `labels[]=${PAUSED_LABEL}`, "--silent"]);
-    else gh(["api", "-X", "DELETE", `repos/${who.repo}/actions/runners/${who.id}/labels/${PAUSED_LABEL}`, "--silent"]);
-  } catch (e) {
-    log(`${ai}: ${unit}: ${PAUSED_LABEL} label: ${String(e.stderr ?? e.message).trim().split("\n").pop()}`);
-  }
+  wantLabels.push({ ai, unit, repo: who.repo, id: who.id, paused });
 }
 
 const pace = readPace();
@@ -136,40 +134,25 @@ for (const [ai, units] of Object.entries(cfg.groups ?? {})) {
   if (cfg.manageRunners === true && p && Number.isFinite(p.cap)) {
     const want = Math.max(0, Math.min(Math.floor(p.cap), units.length));
     const paused = new Set(pausedUnits(after, want));
-    for (const u of units) syncPausedLabel(u, paused.has(u), ai);
+    for (const u of units) wantPausedLabel(u, paused.has(u), ai);
   } else {
     // Not managing: no runner is paused by us, so clear a label left by an earlier mode.
-    for (const u of units) syncPausedLabel(u, false, ai);
+    for (const u of units) wantPausedLabel(u, false, ai);
   }
   runners[ai] = { installed: units.length, listening: after.filter((u) => u.active).length, busy: after.filter((u) => u.busy).length };
 }
 for (const a of actions) log(`${dryRun ? "would " : ""}${a}`);
 
-for (const [ai, f] of Object.entries(cfg.fleet ?? {})) {
-  try {
-    const r = spawnSync("gh", ["api", "--paginate", `repos/${f.repo}/actions/runners`, "-q", ".runners[]"], { encoding: "utf8", timeout: 30_000 });
-    if (r.status !== 0) throw new Error((r.stderr || "").trim().split("\n").pop());
-    const list = r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    runners[ai] = fleetCounts(list, f.label || "claude-agent");
-  } catch (e) {
-    log(`${ai}: fleet count from ${f.repo} failed (${e.message}); header uses this host's runners`);
-  }
-}
-
+// The header as this host sees it (its own runner counts). The watch job writes the boards' header
+// from the same state, with "fleet" AIs counted from GitHub (lib/governor.mjs wantedHeader).
 const text = headerText(pace.doc ?? { ais: {} }, runners, { tz, now });
 log(`header: ${text}`);
-for (const b of cfg.boards ?? []) {
-  if (dryRun) continue;
-  try {
-    execFileSync("gh", ["project", "edit", String(b.number), "--owner", b.owner, "--description", text], { stdio: ["ignore", "ignore", "pipe"], timeout: 30_000 });
-  } catch (e) {
-    log(`board ${b.owner} #${b.number}: header not written: ${String(e.stderr ?? e.message).trim().split("\n").pop()}`);
-  }
-}
+const wants = { labels: wantLabels, boards: cfg.boards ?? [], fleet: cfg.fleet ?? {} };
+for (const l of wantLabels) if (l.paused) log(`${l.ai}: want ${PAUSED_LABEL} on ${l.unit}`);
 
 const stateFile = expand(cfg.state || "~/.local/state/ai-queue/governor.json");
 if (!dryRun) {
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(`${stateFile}.tmp`, JSON.stringify({ updatedAt: now.toISOString(), timezone: tz, pace: pace.doc ?? null, paceError: pace.error ?? null, runners, actions, header: text }, null, 1) + "\n");
+  fs.writeFileSync(`${stateFile}.tmp`, JSON.stringify({ updatedAt: now.toISOString(), timezone: tz, pace: pace.doc ?? null, paceError: pace.error ?? null, runners, actions, header: text, wants }, null, 1) + "\n");
   fs.renameSync(`${stateFile}.tmp`, stateFile);
 }
