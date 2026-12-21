@@ -89,7 +89,7 @@ on:
         type: string
         default: ""
       project_field:
-        description: "Single-select field the run moves (options: Running, Done, In review, Needs human, Failed)."
+        description: "Single-select field the run moves (options: Ready, Running, In review, Needs human, Blocked, Time gated, Done, Failed; bin/setup-board.mjs)."
         type: string
         default: Agent
       gh_command:
@@ -434,8 +434,20 @@ jobs:
         env:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
+          # Set by finish.mjs for a Time gated run (a future gated-until= date). Written here, not in
+          # finish: only the board steps get board_token, and the App token can't reach a user board.
+          GATED_UNTIL: ${{ steps.finish.outputs.gated_until }}
           GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
-        run: node "$AIQ_HOME/bin/board.mjs" --owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS"
+        run: |
+          args=(--owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS")
+          # A board without the newer columns (or the date field) still gets a column, never stays Running.
+          case "$STATUS" in
+            "Time gated")
+              if [[ "$GATED_UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then args+=(--date-field "Gated until" --date "$GATED_UNTIL"); fi
+              args+=(--fallback "Blocked,Needs human") ;;
+            Blocked) args+=(--fallback "Needs human") ;;
+          esac
+          node "$AIQ_HOME/bin/board.mjs" "${args[@]}"
 
       - name: Clean up
         if: always() && inputs.cleanup

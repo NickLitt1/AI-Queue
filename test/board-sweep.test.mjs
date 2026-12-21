@@ -81,7 +81,7 @@ test("dayIn / gateOf: the day in a zone, a bad zone is UTC; only YYYY-MM-DD gate
 });
 
 test("a future Gated until moves an open item to Time gated, but not a running or finished one", () => {
-  for (const col of ["Ready", "In review", "Needs human", "Failed"]) {
+  for (const col of ["Ready", "In review", "Needs human", "Blocked", "Failed"]) {
     assert.deepEqual(sweepDecision(gatedItem(col, "2027-04-06"), { now: NOW }), {
       value: "Time gated",
       why: "gated until 2027-04-06",
@@ -113,4 +113,15 @@ test("on its day a Time gated item goes back to Needs human; the day is the boar
 test("a Time gated item with no date stays where a person put it", () => {
   assert.equal(sweepDecision(gatedItem("Time gated", undefined), { now: NOW, staleDays: 1 }), null);
   assert.equal(sweepDecision(gatedItem("Time gated", "bad"), { now: NOW }), null);
+});
+
+// Issue #43: Blocked is a job's end column like Needs human and Failed.
+test("Blocked expires like Needs human and Failed, and clears when the issue's own PR merges", () => {
+  const old = "2026-12-12T00:00:00Z";
+  assert.deepEqual(sweepDecision(issue("Blocked", old), { now: NOW }), { value: "Done", why: "Blocked for over 3d with no change" });
+  assert.equal(sweepValue(issue("Blocked", "2026-12-15T19:50:06Z"), { now: NOW }), null, "under 3 days");
+  assert.equal(sweepValue(issue("Blocked", old), { now: NOW, staleDays: 0 }), null);
+  const merged = xref({ number: 4018, title: "fix (#3980)", mergedAt: "2026-12-16T14:00:00Z" });
+  assert.deepEqual(sweepDecision(issue("Blocked", "2026-12-16T10:00:00Z", merged), { now: NOW }), { value: "Done", why: "PR #4018 merged" });
+  assert.equal(sweepValue(item("Blocked", "CLOSED")), "Done");
 });

@@ -25,6 +25,9 @@ switch (a[1]) {
     break;
   }
   case "link": break;
+  case "view": out = JSON.stringify({ id: `PVT_${a[2]}` }); break;
+  case "item-add": out = JSON.stringify({ id: "PVTI_1" }); break;
+  case "item-edit": if (st.failDate && a.includes("--date")) { process.stderr.write("date write refused"); process.exit(1); } break;
   default: process.exit(9);
 }
 fs.writeFileSync(file, JSON.stringify(st));

@@ -19,11 +19,18 @@ to decide whether the board + runners design replaces it.
 |---|---|
 | `RESULT: PASS …` | Done |
 | `RESULT: PARKED …` | In review |
-| `RESULT: PARTIAL / FAIL / BLOCKED …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
+| `RESULT: BLOCKED … gated-until=YYYY-MM-DD` (a real date after today) | Time gated, with `Gated until` set to that date |
+| `RESULT: BLOCKED …` with no `needs-human=` (or a bad or past `gated-until=`) | Blocked |
+| `RESULT: PARTIAL / FAIL …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
 | error, max turns, timeout, cancel | Failed |
 
-The control repo's watch job later moves In review, Needs human and Failed items to Done when the
-issue's own PR merges, and Needs human / Failed ones after 3 days with no change. An item whose
+Needs human means a person has to act: the run said so with `needs-human=<go|secret|decision|prod-write|hand-merge>`,
+or it ended without a `RESULT:` line. **Blocked** is waiting on something else (another PR, the job's
+time limit, infrastructure) and isn't counted as anyone's. `gated-until=` on the RESULT line is how a
+run says "nothing moves before this date"; `needs-human=` wins when both are there.
+
+The control repo's watch job later moves In review, Needs human, Blocked and Failed items to Done when
+the issue's own PR merges, and Needs human / Blocked / Failed ones after 3 days with no change. An item whose
 `Gated until` date is still ahead moves to **Time gated** instead and comes back to Needs human on
 that date (see [architecture](architecture.md)).
 
@@ -42,9 +49,11 @@ bin/setup-board.mjs --owner <owner> --number <n>                                
 ```
 
 It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Time gated, Done,
-Failed`, and a Date field `Gated until`. An existing `Agent` field that lacks columns is reported but
+Failed, Blocked`, and a Date field `Gated until`. An existing `Agent` field that lacks columns is reported but
 not rewritten, since an API edit would clear every item's value: add the missing column in the
-project's field settings. It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
+project's field settings. (A board made before `Blocked` existed: re-run `setup-board.mjs --number <n>`,
+which reports `lacks: Blocked`, then add a `Blocked` option to `Agent` by hand. Until then a Blocked
+run lands in Needs human, and a Time gated one whose date can't be written in Blocked or Needs human.) It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
 default view uses `Status`. The API can create views but not edit or delete them.
 
 The token the job uses for board calls needs project access. Either pass the `board_token` secret

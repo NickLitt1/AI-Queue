@@ -30,8 +30,8 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
 | `bin/run-agent.sh` | Builds the prompt and runs `claude -p` with a lean launch |
 | `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |
-| `bin/finish.mjs`, `lib/needs-human.mjs` | Decides the board column, writes the job summary; a run that ends in Needs human leaves one comment on its issue or PR (job id, RESULT line, run link) |
-| `bin/board.mjs` | Sets a single-select field on a Projects board |
+| `bin/finish.mjs`, `lib/needs-human.mjs` | Decides the board column from the `RESULT:` line (`needs-human=` → Needs human, `gated-until=YYYY-MM-DD` → Time gated, other BLOCKED → Blocked), writes the job summary; a run that ends in Needs human leaves one comment on its issue or PR (job id, RESULT line, run link) |
+| `bin/board.mjs` | Sets a single-select field on a Projects board (and, for Time gated runs, the `Gated until` date) |
 | `prompts/preamble.md` | Rules every unattended run gets |
 | `runner/install-runner.sh` | Registers a label-only runner as a systemd user service |
 

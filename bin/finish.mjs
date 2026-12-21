@@ -9,12 +9,15 @@
 // id, the RESULT line, the run link), so the board card explains itself. Idempotent per job id via a
 // hidden marker. Uses gh (GH_TOKEN if set, else the host login), like track-pr.mjs; a failed
 // comment is a warning, never a failed step.
-// Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason.
+// Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason, gated_until (the date a
+// `gated-until=` token set for a Time gated run, else empty; the board's final-column step writes it
+// to the Gated until field, since only the board steps get a token that reaches the board).
+// A gated-until date must be after today in $AIQ_TZ (default UTC).
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
 import { knownFailure } from "../lib/failure.mjs";
 import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
-import { decideStatus, fmtDuration } from "../lib/stream-format.mjs";
+import { decideStatus, fmtDuration, today } from "../lib/stream-format.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
@@ -31,7 +34,7 @@ try {
   /* no result: the agent died, timed out or was cancelled */
 }
 
-let decision = decideStatus({ agentExit, resultEvent });
+let decision = decideStatus({ agentExit, resultEvent, today: today(Date.now(), process.env.AIQ_TZ) });
 if (outcome === "cancelled") decision = { status: "Failed", why: "run cancelled" };
 // A failure with a known cause (no login, usage limit) says so instead of "no result event".
 const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result) });
@@ -43,6 +46,7 @@ const outputs = {
   verdict: r?.verdict ?? "",
   reason: (r?.reason ?? decision.why).replace(/[\r\n]+/g, " ").slice(0, 300),
   session_id: resultEvent?.session_id ?? "",
+  gated_until: decision.status === "Time gated" ? decision.gatedUntil ?? "" : "",
 };
 if (process.env.GITHUB_OUTPUT) {
   fs.appendFileSync(
@@ -54,6 +58,7 @@ if (process.env.GITHUB_OUTPUT) {
 const rows = [
   ["Board", decision.status],
   ["Why", decision.why],
+  ...(outputs.gated_until ? [["Gated until", outputs.gated_until]] : []),
   ["Result", r?.line ?? "—"],
   ["Turns", resultEvent?.num_turns ?? "—"],
   ["Duration", resultEvent ? fmtDuration(resultEvent.duration_ms) : "—"],
