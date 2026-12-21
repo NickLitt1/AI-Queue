@@ -25,3 +25,48 @@ test("agent-job.yml: the board's final column still runs after the upload, from 
   assert.match(board, /\n {8}if: always\(\) && /);
   assert.match(board, /STATUS: \$\{\{ steps\.finish\.outputs\.status \|\| 'Failed' \}\}/);
 });
+
+// Issue #42: board_token reaches the board steps only, never the agent or target-repo code.
+function steps(text) {
+  return text.split(/\n(?= {6}- name: )/).slice(1).map((s) => ({ name: s.match(/- name: (.*)/)[1], text: s }));
+}
+
+test("agent-job.yml: board_token is an optional secret given only to the three board steps", () => {
+  assert.match(wf, /\n {6}board_token:\n {8}description: [^\n]*\n {8}required: false\n/);
+  const using = steps(wf).filter((s) => s.text.includes("secrets.board_token")).map((s) => s.name);
+  assert.deepEqual(using, ['"Board: Ready"', '"Board: Running"', '"Board: final column"']);
+  for (const s of steps(wf).filter((x) => x.text.includes("secrets.board_token"))) {
+    // Not with a gh_command wrapper: that runs from the target repo's checkout.
+    assert.match(s.text, /GH_TOKEN: \$\{\{ inputs\.gh_command == 'gh' && secrets\.board_token \|\| '' \}\}/);
+    // Only AI-Queue's board.mjs runs: no working-directory code, hooks or the agent.
+    const run = s.text.slice(s.text.indexOf("run: "));
+    assert.equal(run.match(/\bnode\b/g)?.length, 1, s.name);
+    assert.match(run, /node "?(\$AIQ_HOME|aiq)\/bin\/board\.mjs"? /, s.name);
+    assert.ok(!/setup\.sh|finish\.sh|run-agent|bash /.test(run), s.name);
+  }
+  // No job-level env carries it.
+  assert.ok(!/\n {4}env:[^]*?\n {6}GH_TOKEN: \$\{\{ secrets\.board_token/.test(wf.split(/\n {4}steps:/)[0]));
+});
+
+test("agent-job.yml: Result and Track PR use the App token and its bot login", () => {
+  for (const name of ["Result", "Track PR"]) {
+    const s = steps(wf).find((x) => x.name === name);
+    assert.ok(s, name);
+    assert.match(s.text, /GH_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}/, name);
+    assert.match(s.text, /AIQ_LOGIN: \$\{\{ steps\.app\.outputs\.app-slug && format\('\{0\}\[bot\]', steps\.app\.outputs\.app-slug\) \|\| '' \}\}/, name);
+    assert.ok(!s.text.includes("board_token"), name);
+  }
+});
+
+test("watch.yml: board_token goes to the board sweep step only", () => {
+  const w = readFileSync(new URL("../.github/workflows/watch.yml", import.meta.url), "utf8");
+  const using = steps(w).filter((s) => s.text.includes("secrets.board_token")).map((s) => s.name);
+  assert.deepEqual(using, ["Move finished items to Done"]);
+});
+
+test("control-repo template passes AIQ_BOARD_TOKEN as board_token", () => {
+  for (const f of ["agent.yml", "watch.yml"]) {
+    const t = readFileSync(new URL(`../template/control-repo/.github/workflows/${f}`, import.meta.url), "utf8");
+    assert.match(t, /\n {6}board_token: \$\{\{ secrets\.AIQ_BOARD_TOKEN \}\}/, f);
+  }
+});

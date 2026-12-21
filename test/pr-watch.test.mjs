@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ciState, decide, findPrUrl, fixPrompt, parseMarkers } from "../lib/pr-watch.mjs";
+import { ciState, decide, findPrUrl, fixPrompt, parseMarkers, sameLogin } from "../lib/pr-watch.mjs";
 
 const run = (name, conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name, status, conclusion, detailsUrl: `https://x/${name}` });
 const ctx = (context, state) => ({ __typename: "StatusContext", context, state, targetUrl: `https://x/${context}` });
@@ -83,4 +83,15 @@ test("findPrUrl only matches the target repo", () => {
   assert.deepEqual(findPrUrl("RESULT: PARKED https://github.com/o/r/pull/12", "o/r"), { url: "https://github.com/o/r/pull/12", number: 12 });
   assert.equal(findPrUrl("see https://github.com/o/other/pull/3", "o/r"), null);
   assert.equal(findPrUrl("https://github.com/o/r.x/pull/3", "o/r"), null);
+});
+
+test("sameLogin: an App bot's REST, GraphQL and PR-author forms are one login; others differ", () => {
+  assert.ok(sameLogin("college-picks-bot[bot]", "college-picks-bot"));
+  assert.ok(sameLogin("College-Picks-Bot", "app/college-picks-bot"));
+  assert.ok(sameLogin("me", "ME"));
+  assert.ok(!sameLogin("college-picks-bot[bot]", "college-picks"));
+  assert.ok(!sameLogin("", ""));
+  assert.ok(!sameLogin(undefined, "me"));
+  const m = parseMarkers([{ author: { login: "college-picks-bot" }, body: "<!-- aiq:origin issue=3 model=opus -->" }], "college-picks-bot[bot]");
+  assert.deepEqual(m.origin, { issue: "3", model: "opus" });
 });

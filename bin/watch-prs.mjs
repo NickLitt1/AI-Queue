@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { decide, fixPrompt } from "../lib/pr-watch.mjs";
+import { decide, fixPrompt, sameLogin } from "../lib/pr-watch.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 function arg(name, dflt) {
@@ -82,7 +82,7 @@ for (const repo of repos) {
 
     const origin = (() => {
       const m = (pr.comments ?? [])
-        .filter((c) => (c.author?.login ?? "").toLowerCase() === login.toLowerCase())
+        .filter((c) => sameLogin(c.author?.login, login))
         .map((c) => String(c.body).match(/<!--\s*aiq:origin\b[^>]*issue=(\d+)[^>]*model=([A-Za-z0-9._-]+)/))
         .find(Boolean);
       return m ? { issue: m[1], model: m[2] === "default" ? defaultModel : m[2] } : { issue: "", model: defaultModel };

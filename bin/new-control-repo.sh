@@ -107,7 +107,7 @@ new-control-repo: done. Next:
          --path-prepend "\$(dirname "\$(command -v node)")"
      and a timer that starts the watcher on time (GitHub's cron is best effort):
        runner/install-watch-timer.sh --repo $REPO
-  2. Board: $([[ -n "$P_NUMBER" ]] && echo "$P_OWNER #$P_NUMBER is set (setup-board added a Board view with columns by Agent). The runner host's gh needs the project scope (gh auth refresh -s project) to move items." || echo "none. Re-run with --board to set one up.")
+  2. Board: $([[ -n "$P_NUMBER" ]] && echo "$P_OWNER #$P_NUMBER is set (setup-board added a Board view with columns by Agent). Board moves use secret AIQ_BOARD_TOKEN (a classic PAT with only the project scope) when set, else the runner host's gh, which then needs the project scope (gh auth refresh -s project)." || echo "none. Re-run with --board to set one up.")
   3. Optional GitHub App: secrets AIQ_APP_ID and AIQ_APP_PRIVATE_KEY on $REPO.
   4. gh workflow run agent.yml -R $REPO -f repo=owner/name -f issue=N
 EOF
