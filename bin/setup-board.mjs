@@ -14,7 +14,9 @@
 import { spawnSync } from "node:child_process";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
-export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed"];
+// New columns go at the end: an existing board keeps its options, and setup-board only reports the
+// missing ones (Blocked came with #43).
+export const COLUMNS = ["Ready", "Running", "In review", "Needs human", "Time gated", "Done", "Failed", "Blocked"];
 export const GATE_FIELD = "Gated until";
 
 function arg(name) {

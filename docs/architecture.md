@@ -51,7 +51,13 @@ commits and PR land in the public repo, as with any contributor.
      `board_token` (`AIQ_BOARD_TOKEN`, a classic PAT: `project`, plus `repo`, `read:org` and `read:discussion` for private-repo items) as `GH_TOKEN` when
      it is set; no other step does. Unset, they use the host's `gh` login as before.
 4. `bin/run-agent.sh` runs the agent. `bin/format-stream.mjs` shows a readable, redacted live log and
-   keeps the full redacted transcript. `bin/finish.mjs` maps the `RESULT:` line to a board column.
+   keeps the full redacted transcript. `bin/finish.mjs` maps the `RESULT:` line to a board column:
+   PASS → Done, PARKED → In review, BLOCKED → Blocked, BLOCKED with `gated-until=YYYY-MM-DD` (a real
+   date after today, in `AIQ_TZ`) → Time gated, and `needs-human=<x>`, PARTIAL, FAIL or no `RESULT:`
+   line → Needs human (`needs-human=` wins over `gated-until=`). A Time gated run's date goes out as
+   the finish step's `gated_until` output; the final-column board step writes it to `Gated until`
+   (finish runs on the App token, which can't reach a user-owned board). A board missing the
+   `Blocked` column or the date field gets the fallback column (Blocked, then Needs human) and a warning.
    When that column is Needs human, it also posts one comment on the issue (or PR) with the job id,
    the `RESULT:` line and the run link (once per job id; input `explain_needs_human`, default on).
 5. The run keeps the log, the `transcript` artifact and the summary. The board item moves.
@@ -141,10 +147,10 @@ The same job also sweeps every configured board (`AIQ_PROJECT_NUMBER` plus each 
 value) and moves an item with an `Agent` value to **Done** when its work is over:
 
 - its issue or PR is closed or merged;
-- it is In review, Needs human or Failed, and a PR of the issue's own merged after the item got that
+- it is In review, Needs human, Blocked or Failed, and a PR of the issue's own merged after the item got that
   value: one GitHub links as closing the issue, one whose title ends `(#N)`, or one whose body says
   `fixes/closes/resolves #N`. Repos that keep issues open until a deploy still see Done;
-- it has been Needs human or Failed for `AIQ_STALE_DAYS` days (input `stale_days`, default 3; 0
+- it has been Needs human, Blocked or Failed for `AIQ_STALE_DAYS` days (input `stale_days`, default 3; 0
   turns it off) with no change. The agent's part is long over by then and the issue itself still
   shows what's open; a new dispatch puts the item back in Running.
 
@@ -152,8 +158,9 @@ It also handles **Time gated** work, which nobody can move before a date (the en
 pilot's week). The date is the board's `Gated until` Date field, the first day the gate is open,
 judged in `AIQ_TZ` (input `timezone`, default UTC):
 
-- an open item in Ready, In review, Needs human or Failed with a future `Gated until` moves to
-  Time gated (Running is left alone mid-job);
+- an open item in Ready, In review, Needs human, Blocked or Failed with a future `Gated until` moves
+  to Time gated (Running is left alone mid-job). A run that ends `RESULT: BLOCKED …
+  gated-until=YYYY-MM-DD` sets the date and the column itself;
 - a Time gated item never expires, and on its date goes back to Needs human for someone to pick
   up. One with no date stays where a person put it.
 

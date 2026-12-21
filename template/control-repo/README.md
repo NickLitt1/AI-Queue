@@ -16,7 +16,7 @@ gh run watch -R <this-repo>
 
 The result is in the run: the live log, the job summary (`RESULT:` line, cost, session id) and the
 `transcript` artifact. With a board configured, the item's `Agent` field moves Running → Done /
-In review / Needs human / Failed.
+In review / Needs human / Blocked / Time gated / Failed.
 
 ## Settings
 

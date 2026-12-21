@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { decideStatus, formatEvent, guard, parseResultLine, redact, fmtDuration, plural } from "../lib/stream-format.mjs";
+import { decideStatus, formatEvent, guard, isCalendarDate, parseResultLine, redact, fmtDuration, plural, today } from "../lib/stream-format.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -57,6 +57,51 @@ test("parseResultLine takes the last RESULT line and the needs-human marker", ()
   assert.equal(r.verdict, "BLOCKED");
   assert.equal(r.needsHuman, "prod-write");
   assert.equal(parseResultLine("RESULT: BLOCKED x needs-Nick=go").needsHuman, "go");
+});
+
+test("parseResultLine reads a gated-until= date", () => {
+  assert.equal(parseResultLine("RESULT: BLOCKED hold gated-until=2027-01-01").gatedUntil, "2027-01-01");
+  assert.equal(parseResultLine("**RESULT: BLOCKED hold gated-until=2027-01-01.**").gatedUntil, "2027-01-01");
+  assert.equal(parseResultLine("RESULT: BLOCKED hold").gatedUntil, null);
+  assert.equal(parseResultLine("RESULT: BLOCKED hold gated-until=soon").gatedUntil, null);
+  assert.equal(parseResultLine("RESULT: BLOCKED hold gated-until=2027-01-011").gatedUntil, null);
+});
+
+// Issue #43: Needs human only when the run asks for it.
+test("decideStatus: BLOCKED goes to Blocked, Time gated with a future gated-until, Needs human when tagged", () => {
+  const ok = (result) => ({ type: "result", subtype: "success", is_error: false, result });
+  const d = (text) => decideStatus({ agentExit: 0, resultEvent: ok(text), today: "2026-12-20" });
+  assert.equal(d("RESULT: BLOCKED waits on #4018").status, "Blocked");
+  assert.equal(d("RESULT: BLOCKED waits on #4018").gatedUntil, undefined);
+  const g = d("RESULT: BLOCKED budget resets gated-until=2027-01-01");
+  assert.equal(g.status, "Time gated");
+  assert.equal(g.gatedUntil, "2027-01-01");
+  assert.equal(g.why, "gated-until=2027-01-01");
+  assert.equal(d("RESULT: BLOCKED go needed needs-human=go").status, "Needs human");
+  assert.equal(d("RESULT: BLOCKED x gated-until=2027-01-01 needs-human=decision").status, "Needs human", "needs-human wins");
+  assert.equal(d("all done, no result line").status, "Needs human");
+  // A bad or past date is ignored: the normal column.
+  for (const bad of ["2027-02-30", "2027-13-01", "2026-12-20", "2026-12-01", "tomorrow"]) {
+    const r = d(`RESULT: BLOCKED x gated-until=${bad}`);
+    assert.equal(r.status, "Blocked", bad);
+    assert.equal(r.gatedUntil, undefined, bad);
+  }
+  assert.match(d("RESULT: BLOCKED x gated-until=2026-12-01").why, /ignored: not after 2026-12-20/);
+  // gated-until only gates a BLOCKED run.
+  assert.equal(d("RESULT: PASS done gated-until=2027-01-01").status, "Done");
+  assert.equal(d("RESULT: PARKED #1 gated-until=2027-01-01").status, "In review");
+  assert.equal(d("RESULT: PARTIAL left gated-until=2027-01-01").status, "Needs human");
+  assert.equal(d("RESULT: FAIL why").status, "Needs human");
+});
+
+test("isCalendarDate and today", () => {
+  assert.ok(isCalendarDate("2028-02-29"));
+  assert.ok(!isCalendarDate("2027-02-29"));
+  assert.ok(!isCalendarDate("2027-1-01"));
+  const late = Date.parse("2026-12-21T03:30:00Z");
+  assert.equal(today(late), "2026-12-21");
+  assert.equal(today(late, "America/New_York"), "2026-12-20");
+  assert.equal(today(late, "Not/AZone"), "2026-12-21");
 });
 
 test("decideStatus maps verdicts to board columns", () => {

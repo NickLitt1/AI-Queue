@@ -70,3 +70,16 @@ test("control-repo template passes AIQ_BOARD_TOKEN as board_token", () => {
     assert.match(t, /\n {6}board_token: \$\{\{ secrets\.AIQ_BOARD_TOKEN \}\}/, f);
   }
 });
+
+// Issue #43: the final-column step (board_token, not finish's App token) writes Gated until.
+test("agent-job.yml: the final-column step writes Gated until from finish's gated_until output", () => {
+  const s = steps(wf).find((x) => x.name === '"Board: final column"');
+  assert.match(s.text, /GATED_UNTIL: \$\{\{ steps\.finish\.outputs\.gated_until \}\}/);
+  assert.match(s.text, /"Time gated"\)\n[^\n]*\^\[0-9\]\{4\}-[^\n]*--date-field "Gated until" --date "\$GATED_UNTIL"/);
+  assert.match(s.text, /"Time gated"\)[^]*?--fallback "Blocked,Needs human"/);
+  assert.match(s.text, /Blocked\) args\+=\(--fallback "Needs human"\)/);
+  assert.match(s.text, /node "\$AIQ_HOME\/bin\/board\.mjs" "\$\{args\[@\]\}"/);
+  // finish never gets the board token, and the date isn't written there.
+  const fin = steps(wf).find((x) => x.name === "Result");
+  assert.ok(!fin.text.includes("board_token"));
+});

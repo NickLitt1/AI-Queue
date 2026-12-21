@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Move finished board items to Done: the issue or PR closed or merged, the issue's own PR merged,
-// or Needs human / Failed left untouched for --stale-days (see lib/board-sweep.mjs). The job's own
+// or Needs human / Blocked / Failed left untouched for --stale-days (see lib/board-sweep.mjs). The job's own
 // value is set when the agent finishes; these happen later, outside any job. GitHub's built-in
 // "Item closed" workflow only sets the Status field, not ours. It also moves items in and out of
 // Time gated by their --gate-field date, judged in --tz (default $AIQ_TZ, else UTC).
