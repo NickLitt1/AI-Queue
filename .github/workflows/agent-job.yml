@@ -213,7 +213,6 @@ jobs:
       # Same clock as the watch sweep (the caller's AIQ_TZ). finish.mjs and the final
       # column step both judge "after today" in it. Unset on the caller = UTC.
       AIQ_TZ: ${{ vars.AIQ_TZ || 'UTC' }}
-      AIQ_HUMAN_CATEGORIES: ${{ vars.AIQ_HUMAN_CATEGORIES || '' }}
       TARGET_REPO: ${{ inputs.repo || github.repository }}
       HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
     steps:
