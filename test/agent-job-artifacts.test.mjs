@@ -80,6 +80,9 @@ test("agent-job.yml: the final-column step writes Gated until from finish's gate
   assert.match(s.text, /"Time gated"\)[^]*?--fallback "Blocked,Needs human"/);
   assert.match(s.text, /Blocked\) args\+=\(--fallback "Needs human"\)/);
   assert.match(s.text, /node "\$AIQ_HOME\/bin\/board\.mjs" "\$\{args\[@\]\}"/);
+  assert.match(s.text, /--value "\$STATUS" --keep-time-gate\)/);
+  // The caller's AIQ_TZ, same clock as the watch sweep. Job env, so finish.mjs sees it too.
+  assert.match(wf, /\n {6}AIQ_TZ: \$\{\{ vars\.AIQ_TZ \|\| 'UTC' \}\}\n/);
   // finish never gets the board token, and the date isn't written there.
   const fin = steps(wf).find((x) => x.name === "Result");
   assert.ok(!fin.text.includes("board_token"));

@@ -18,7 +18,8 @@ Add `-f model=grok` to run the job with Grok Build instead of Claude.
 
 The result is in the run: the live log, the job summary (`RESULT:` line, cost, session id) and the
 `transcript` artifact. With a board configured, the item's `Agent` field moves Running → Done /
-In review / Needs human / Blocked / Time gated / Failed.
+In review / Needs human / Blocked / Time gated / Failed. An item whose `Gated until` is still ahead
+stays Time gated; the result is still in the run summary and the repo finish hook.
 
 ## Settings
 
