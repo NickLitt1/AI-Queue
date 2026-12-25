@@ -60,6 +60,10 @@ commits and PR land in the public repo, as with any contributor.
    `Blocked` column or the date field gets the fallback column (Blocked, then Needs human) and a warning;
    re-running `bin/setup-board.mjs --number <n>` adds them (existing `Agent` options are sent back
    with their ids, so every item keeps its value).
+   If that item's `Gated until` is still after today, the final step keeps **Time gated** instead of
+   the result column and leaves the date alone (a passing run must not end a gate early). The result
+   is still the summary's column and the value the repo finish hook gets. "Today" is the caller's
+   `AIQ_TZ` variable, else UTC, the same clock the sweep uses.
    When that column is Needs human, it also posts one comment on the issue (or PR) with the job id,
    the `RESULT:` line and the run link (once per job id; input `explain_needs_human`, default on).
 5. The run keeps the log, the `transcript` artifact and the summary. The board item moves.
@@ -103,6 +107,22 @@ A target repo can shape its jobs without changing AI-Queue:
   dispatchers read. Failures are warnings.
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
+
+## Claude or Grok
+
+The model picks the CLI (`bin/run-agent.sh`): `grok` (Grok Build's default model) or `grok-<version>`
+runs Grok Build, anything else Claude Code. Both get the same prompt, log, transcript, `RESULT:` line
+and board moves, and a PR's fix rounds use the model that opened it.
+
+In a control repo, `-f model=grok` jobs go to `AIQ_GROK_RUNNER_LABELS` (default `["grok-agent"]`),
+so they only reach hosts set up for Grok. To set one up, as the runner's user:
+
+1. Install Grok Build, then `grok login --device-code`, or put `XAI_API_KEY=...` in
+   `~/.config/ai-queue/runner.env` (mode 600) and restart the runner. A stored login wins over the key.
+2. Install a runner with the label: `runner/install-runner.sh --repo <control-repo> --name
+   <host>-grok-1 --labels grok-agent --path-prepend "$HOME/.local/bin:$(dirname "$(command -v node)")"`.
+
+Grok runs with `--trust`, so the repo's `AGENTS.md` / `CLAUDE.md`, permission rules and hooks load.
 
 ## Pace: decided at dispatch, shown on the board
 
@@ -202,9 +222,11 @@ It also handles **Time gated** work, which nobody can move before a date (the en
 pilot's week). The date is the board's `Gated until` Date field, the first day the gate is open,
 judged in `AIQ_TZ` (input `timezone`, default UTC):
 
-- an open item in Ready, In review, Needs human, Blocked or Failed with a future `Gated until` moves
-  to Time gated (Running is left alone mid-job). A run that ends `RESULT: BLOCKED …
-  gated-until=YYYY-MM-DD` sets the date and the column itself;
+- an open item with a future `Gated until` moves to Time gated from any column except Running
+  (a job is mid-run). Done is included, so a finish that wrote Done over a still-shut gate is put
+  back on the next sweep. A run that ends `RESULT: BLOCKED …
+  gated-until=YYYY-MM-DD` sets the date and the column itself; the job's final board step keeps an
+  existing future date in Time gated immediately, so the card does not sit in Done until that sweep;
 - a Time gated item never expires, and on its date goes back to Needs human for someone to pick
   up. One with no date stays where a person put it.
 
@@ -215,5 +237,5 @@ built-in "Item closed" project workflow only sets `Status`, not `Agent`.)
 ## Next
 
 Tracked in #1: a dispatcher (board `Ready` → run when a runner is free), pacing (usage limits),
-resume on another runner, Grok runners, and a
+resume on another runner, and a
 template repo users can create from directly.

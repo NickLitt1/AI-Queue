@@ -14,9 +14,12 @@ gh workflow run agent.yml -R <this-repo> -f repo=owner/name -f issue=123
 gh run watch -R <this-repo>
 ```
 
+Add `-f model=grok` to run the job with Grok Build instead of Claude.
+
 The result is in the run: the live log, the job summary (`RESULT:` line, cost, session id) and the
 `transcript` artifact. With a board configured, the item's `Agent` field moves Running → Done /
-In review / Needs human / Blocked / Time gated / Failed.
+In review / Needs human / Blocked / Time gated / Failed. An item whose `Gated until` is still ahead
+stays Time gated; the result is still in the run summary and the repo finish hook.
 
 ## Settings
 
@@ -24,6 +27,7 @@ In review / Needs human / Blocked / Time gated / Failed.
 |---|---|
 | `AIQ_ALLOWED_REPOS` | Comma list of repos jobs may target. Empty = any repo the runner host can reach. |
 | `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]`. A dispatch can override it for one job with the `runner_labels` input, e.g. `-f runner_labels='["claude-agent","ld24"]'` to keep a heavy job on runners that also carry `ld24` |
+| `AIQ_GROK_RUNNER_LABELS` | The same for `model=grok` jobs (Grok Build), default `["grok-agent"]` |
 | `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
 | `AIQ_PROJECTS` | Per-repo boards, JSON `{"owner/repo": N}`; repos not listed use `AIQ_PROJECT_NUMBER` |
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |

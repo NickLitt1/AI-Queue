@@ -6,7 +6,7 @@
 # - host: the working copy is a worktree of the host git cache. It is removed, and the cache stays.
 # - self / app: the working copy is an actions/checkout clone the runner reuses. Untracked and
 #   ignored files (node_modules, build output) are removed and the clone stays.
-# - Prunes dependency-cache entries and this runner's Claude session files unused for
+# - Prunes dependency-cache entries and this runner's Claude and Grok session files unused for
 #   AIQ_CACHE_DAYS (default 14). Sessions are kept that long so `resume_session` works on this runner;
 #   the run's transcript artifact is the lasting record.
 # Never fails the job: every step is best effort and reports what it did.
@@ -46,6 +46,19 @@ if [[ -n "$DIR" ]]; then
     find "$sess" -type f -mtime +"$DAYS" -delete
     find "$sess" -mindepth 1 -type d -empty -delete
     echo "cleanup: pruned $n agent session file(s) older than $DAYS days"
+  fi
+  # Grok Build: one directory per session, under the URL-encoded path. Whole sessions only.
+  enc="$(node -p 'encodeURIComponent(process.argv[1])' "$DIR" 2>/dev/null)"
+  gsess="${GROK_HOME:-$HOME/.grok}/sessions/$enc"
+  if [[ -n "$enc" && -d "$gsess" ]]; then
+    n=0
+    for d in "$gsess"/*/; do
+      [[ -d "$d" ]] || continue
+      # A file used within DAYS days keeps the session.
+      [[ -z "$(find "$d" -type f -not -mtime +"$DAYS" -print -quit)" ]] || continue
+      rm -rf -- "$d" && n=$((n + 1))
+    done
+    echo "cleanup: pruned $n Grok session(s) older than $DAYS days"
   fi
 fi
 exit 0

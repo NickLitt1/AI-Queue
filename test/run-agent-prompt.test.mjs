@@ -80,3 +80,67 @@ test("a skill job with no note still builds its prompt (it used to exit 2 silent
   assert.match(text, /Run the `ship` skill on issue #7/);
   assert.doesNotMatch(text, /Note from the requester/);
 });
+
+/** Runs run-agent.sh with fake `claude` and `grok` that record their argv; `out` is what grok prints. */
+function launch(env, out = '{"type":"result","subtype":"success","is_error":false,"result":"RESULT: PASS ok"}', code = 0) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-launch-"));
+  for (const cli of ["claude", "grok"]) {
+    fs.writeFileSync(path.join(dir, cli), `#!/bin/sh
+[ "$1" = --version ] && exit 0
+printf '%s\\n' "$@" > ${dir}/${cli}.argv
+echo "$GROK_CLAUDE_MCPS_ENABLED" > ${dir}/mcps
+cat > ${dir}/${cli}.stdin
+cat <<'EOF'
+${out}
+EOF
+exit ${code}
+`, { mode: 0o755 });
+  }
+  const r = spawnSync("bash", [path.join(root, "bin/run-agent.sh")], {
+    cwd: dir, encoding: "utf8",
+    env: { ...baseEnv, CLAUDE_CODE_OAUTH_TOKEN: "x", PATH: `${dir}:${process.env.PATH}`, AIQ_OUT_DIR: path.join(dir, "out"), AIQ_PROMPT: "SECRET-TASK", ...env },
+  });
+  const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), "utf8") : null);
+  return { r, dir, read };
+}
+
+test("model=grok runs Grok Build unattended, with the prompt as a file, not in argv", () => {
+  const { r, dir, read } = launch({ AIQ_MODEL: "grok", AIQ_RESUME: "0197-abcd-ef01" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read("claude.argv"), null);
+  const argv = read("grok.argv").trim().split("\n");
+  assert.equal(argv[argv.indexOf("--prompt-file") + 1], path.join(dir, "out/prompt.md"));
+  assert.equal(argv[argv.indexOf("--output-format") + 1], "streaming-messages-json");
+  assert.equal(argv[argv.indexOf("--resume") + 1], "0197-abcd-ef01");
+  assert.equal(argv[argv.indexOf("--deny") + 1], "MCPTool(*)");
+  assert.ok(argv.includes("--always-approve") && argv.includes("--trust"));
+  assert.ok(!argv.includes("--model"), "plain grok uses the CLI's default model");
+  assert.ok(!argv.join(" ").includes("SECRET-TASK"));
+  assert.match(read("out/prompt.md"), /SECRET-TASK/);
+  assert.match(read("out/result.json"), /RESULT: PASS ok/);
+  assert.equal(read("mcps").trim(), "0");
+});
+
+test("grok-<version> is passed on; AIQ_MCP=1 keeps MCP", () => {
+  const { read } = launch({ AIQ_MODEL: "grok-4.7", AIQ_MCP: "1" });
+  assert.match(read("grok.argv"), /--model\ngrok-4\.7\n/);
+  assert.doesNotMatch(read("grok.argv"), /MCPTool/);
+});
+
+test("every other model still runs Claude, with the prompt on stdin", () => {
+  for (const m of [undefined, "sonnet", "opus", "claude-opus-5-6"]) {
+    const { r, read } = launch(m ? { AIQ_MODEL: m } : {});
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(read("grok.argv"), null);
+    assert.match(read("claude.argv"), new RegExp(`--model\\n${m ?? "sonnet"}\\n`));
+    assert.match(read("claude.argv"), /--strict-mcp-config\n--disable-slash-commands/);
+    assert.match(read("claude.stdin"), /SECRET-TASK/);
+  }
+});
+
+test("a logged-out Grok fails the job, and finish.mjs says why", () => {
+  const { r, dir } = launch({ AIQ_MODEL: "grok" }, '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["Not signed in. To authenticate without a browser, run: grok login --device-code"]}', 1);
+  assert.equal(r.status, 1);
+  const f = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "1", "--result", path.join(dir, "out/result.json"), "--model", "grok"], { encoding: "utf8", env: { ...baseEnv, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" } });
+  assert.match(f.stdout, /finish: Failed \(Grok is not logged in/);
+});

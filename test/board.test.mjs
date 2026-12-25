@@ -61,12 +61,13 @@ function board(cols, extraFields, args, extraState = {}) {
   const state = path.join(dir, "s.json");
   const agent = { id: "F_agent", name: "Agent", type: "ProjectV2SingleSelectField", options: cols.map((name) => ({ id: `O_${name}`, name })) };
   fs.writeFileSync(state, JSON.stringify({ projects: [{ number: 3, fields: [agent, ...extraFields] }], calls: [], ...extraState }));
-  const r = spawnSync("node", [script, "--owner", "o", "--project", "3", "--url", "https://github.com/o/r/issues/1", ...args], {
+  const r = spawnSync("node", [script, "--owner", "o", "--project", "3", "--url", extraState.url ?? "https://github.com/o/r/issues/1", ...args], {
     encoding: "utf8",
     env: { ...process.env, FAKE_GH_STATE: state, AIQ_GH: `node ${path.join(here, "fake-gh.mjs")}`, GITHUB_STEP_SUMMARY: "" },
   });
-  const calls = JSON.parse(fs.readFileSync(state, "utf8")).calls.filter((c) => c.startsWith("project item-edit"));
-  return { ...r, calls };
+  const raw = JSON.parse(fs.readFileSync(state, "utf8")).calls;
+  const calls = raw.filter((c) => c.startsWith("project item-edit"));
+  return { ...r, calls, raw };
 }
 const GATE = { id: "F_gate", name: "Gated until", type: "ProjectV2Field", dataType: "DATE" };
 
@@ -101,6 +102,71 @@ test("a board without Blocked gets the fallback; without a fallback it still fai
   r = board(old, [GATE], ["--value", "Blocked"]);
   assert.equal(r.status, 1);
   assert.deepEqual(r.calls, []);
+});
+
+const ITEM = "https://github.com/o/r/issues/1";
+
+test("--keep-time-gate leaves a shut gate in Time gated and does not write the result column", () => {
+  let r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"], { items: [{ url: ITEM, column: "Time gated", gate: "2999-01-01" }] });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.calls, []);
+  assert.ok(!r.raw.some((c) => c.startsWith("project item-")), r.raw.join("\n"));
+  assert.match(r.stdout, /keeping Agent=Time gated until 2999-01-01 \(not Done\)/);
+
+  // The job has usually written Running already. Put the column back; leave the date.
+  r = board(COLS, [GATE], ["--value", "Failed", "--keep-time-gate"], { items: [{ url: ITEM, column: "Running", gate: "2999-06-01" }] });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.calls.length, 1);
+  assert.match(r.calls[0], /--single-select-option-id O_Time gated$/);
+  assert.ok(!r.calls.some((c) => c.includes("--date")), r.calls.join("\n"));
+  assert.match(r.stdout, /still ahead; Agent=Time gated instead of Failed/);
+});
+
+test("--keep-time-gate does not apply once the date has arrived, or when the run itself sets Time gated", () => {
+  let r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"], { items: [{ url: ITEM, column: "Time gated", gate: "2001-01-01" }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls.map((c) => c.split(" ").at(-1)), ["O_Done"]);
+  r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"], { items: [{ url: ITEM, column: "Running" }] });
+  assert.deepEqual(r.calls.map((c) => c.split(" ").at(-1)), ["O_Done"], "no date: not a gate");
+  r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"]);
+  assert.deepEqual(r.calls.map((c) => c.split(" ").at(-1)), ["O_Done"], "not on the board");
+  const pr = "https://github.com/o/r/pull/9";
+  r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"], { url: pr, items: [{ url: pr, column: "Time gated", gate: "2999-01-01" }] });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.raw.find((c) => c.startsWith("api graphql")) ?? "", /on PullRequest/);
+  assert.deepEqual(r.calls, [], "a pull request item is found the same way");
+  // A new gated-until= still writes its date, over a gate that was already shut-until later.
+  r = board(COLS, [GATE], ["--value", "Time gated", "--date", "2999-02-02", "--keep-time-gate", "--fallback", "Blocked,Needs human"], { items: [{ url: ITEM, column: "Time gated", gate: "2999-01-01" }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.calls[0], /--date 2999-02-02$/);
+  assert.match(r.calls[1], /O_Time gated$/);
+});
+
+test("--keep-time-gate judges the date in --tz, not a fixed zone", () => {
+  const ymd = (zone) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const utc = ymd("UTC");
+  const ahead = ymd("Pacific/Kiritimati");
+  // UTC+14 and UTC-12 are never the same civil date, so one of them differs from UTC.
+  const later = ahead > utc;
+  const zone = later ? "Pacific/Kiritimati" : "Etc/GMT+12";
+  const gate = later ? ahead : utc;
+  const shut = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate", "--tz", later ? "UTC" : zone], { items: [{ url: ITEM, column: "Running", gate }] });
+  assert.equal(shut.status, 0, shut.stderr);
+  assert.match(shut.calls[0], /O_Time gated$/, `${zone} vs UTC`);
+  const open = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate", "--tz", later ? zone : "UTC"], { items: [{ url: ITEM, column: "Running", gate }] });
+  assert.deepEqual(open.calls.map((c) => c.split(" ").at(-1)), ["O_Done"], "the gate's own day is open");
+});
+
+test("--keep-time-gate with a failed read, or no Time gated column, still sets the result", () => {
+  let r = board(COLS, [GATE], ["--value", "Done", "--keep-time-gate"], { failGraphql: true, items: [{ url: ITEM, column: "Time gated", gate: "2999-01-01" }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /::warning title=Board gate not read::/);
+  assert.deepEqual(r.calls.map((c) => c.split(" ").at(-1)), ["O_Done"]);
+  const old = COLS.filter((c) => c !== "Time gated");
+  r = board(old, [GATE], ["--value", "Done", "--keep-time-gate"], { items: [{ url: ITEM, column: "Running", gate: "2999-01-01" }] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /::warning title=Board column missing::.*no option "Time gated"/);
+  assert.deepEqual(r.calls.map((c) => c.split(" ").at(-1)), ["O_Done"]);
 });
 
 test("finish outputs gated_until for a Time gated run only", () => {

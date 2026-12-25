@@ -1,4 +1,4 @@
-# Runtime rules (unattended `claude -p` on a self-hosted runner)
+# Runtime rules (unattended agent on a self-hosted runner)
 
 - Nobody is watching this session live and nobody can answer a question. Don't ask; decide, or stop with `RESULT: BLOCKED`.
 - Background shells don't wake you. Never end the turn waiting for a notification. Run waits (CI, builds, tests) in the **foreground** and read their exit status before you go on.

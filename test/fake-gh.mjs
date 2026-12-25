@@ -7,8 +7,29 @@ const a = process.argv.slice(2);
 st.calls.push(a.join(" "));
 const opt = (n) => a[a.indexOf(n) + 1];
 let out = "";
-if (a[0] === "api" && a[1] === "graphql" && a.includes("--input")) {
-  out = JSON.stringify(graphql(JSON.parse(fs.readFileSync(0, "utf8"))));
+if (a[0] === "api" && a[1] === "graphql") {
+  if (st.failGraphql) {
+    process.stderr.write("graphql down");
+    fs.writeFileSync(file, JSON.stringify(st));
+    process.exit(1);
+  }
+  if (a.includes("--input")) {
+    out = JSON.stringify(graphql(JSON.parse(fs.readFileSync(0, "utf8"))));
+    fs.writeFileSync(file, JSON.stringify(st));
+    process.stdout.write(out);
+    process.exit(0);
+  }
+  const url = (a.find((x) => x.startsWith("url=")) ?? "").slice(4);
+  const item = (st.items ?? []).find((i) => i.url === url);
+  const project = st.projects[0];
+  const node = item
+    ? {
+        project: { number: project.number, owner: { login: st.owner ?? "o" } },
+        column: item.column ? { name: item.column } : null,
+        gate: item.gate ? { date: item.gate } : null,
+      }
+    : null;
+  out = JSON.stringify({ data: { resource: { projectItems: { nodes: node ? [node] : [] } } } });
   fs.writeFileSync(file, JSON.stringify(st));
   process.stdout.write(out);
   process.exit(0);

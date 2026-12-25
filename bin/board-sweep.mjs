@@ -3,7 +3,8 @@
 // or Needs human / Blocked / Failed left untouched for --stale-days (see lib/board-sweep.mjs). The job's own
 // value is set when the agent finishes; these happen later, outside any job. GitHub's built-in
 // "Item closed" workflow only sets the Status field, not ours. It also moves items in and out of
-// Time gated by their --gate-field date, judged in --tz (default $AIQ_TZ, else UTC).
+// Time gated by their --gate-field date, judged in --tz (default $AIQ_TZ, else UTC). An open item
+// in any column but Running goes to Time gated while that date is still ahead, including Done.
 //
 //   board-sweep.mjs --owner <login> --project-number N [--projects '{"owner/repo":M}'] [--field Agent]
 //                   [--stale-days 3] [--gate-field "Gated until"] [--tz America/New_York] [--dry-run]

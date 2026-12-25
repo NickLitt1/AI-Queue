@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardsToSweep, dayIn, gateOf, sweepDecision, sweepValue } from "../lib/board-sweep.mjs";
+import { boardsToSweep, dayIn, gateOf, gateStillShut, sweepDecision, sweepValue } from "../lib/board-sweep.mjs";
 
 const item = (agent, state) => ({ fieldValueByName: agent ? { name: agent } : null, content: state ? { state } : {} });
 
@@ -80,15 +80,25 @@ test("dayIn / gateOf: the day in a zone, a bad zone is UTC; only YYYY-MM-DD gate
   assert.equal(gateOf(gatedItem("Ready", undefined)), null);
 });
 
-test("a future Gated until moves an open item to Time gated, but not a running or finished one", () => {
-  for (const col of ["Ready", "In review", "Needs human", "Blocked", "Failed"]) {
+test("gateStillShut: a real date after today, and nothing else", () => {
+  assert.equal(gateStillShut("2027-04-06", "2026-12-16"), true);
+  assert.equal(gateStillShut("2026-12-16", "2026-12-16"), false, "the gate opens on its day");
+  assert.equal(gateStillShut("2026-12-01", "2026-12-16"), false);
+  assert.equal(gateStillShut("soon", "2026-12-16"), false);
+  assert.equal(gateStillShut(null, "2026-12-16"), false);
+  assert.equal(gateStillShut("2027-04-06", ""), false);
+});
+
+test("a future Gated until moves an open item to Time gated, including Done, but not a running one", () => {
+  for (const col of ["Ready", "In review", "Needs human", "Blocked", "Failed", "Done"]) {
     assert.deepEqual(sweepDecision(gatedItem(col, "2027-04-06"), { now: NOW }), {
       value: "Time gated",
       why: "gated until 2027-04-06",
     });
   }
   assert.equal(sweepDecision(gatedItem("Running", "2027-04-06"), { now: NOW }), null, "a job is mid-run");
-  assert.equal(sweepDecision(gatedItem("Done", "2027-04-06"), { now: NOW }), null);
+  assert.equal(sweepDecision(gatedItem("Done", "2026-12-01"), { now: NOW }), null, "gate already open");
+  assert.equal(sweepDecision(gatedItem("Done", "2027-04-06", "CLOSED"), { now: NOW }), null, "closed and Done stays Done");
   assert.equal(sweepDecision(gatedItem("Needs human", "2027-04-06", "CLOSED"), { now: NOW }).value, "Done");
   assert.equal(sweepDecision({ ...gatedItem("Ready", "2027-04-06"), fieldValueByName: null }, { now: NOW }), null, "not ours");
 });

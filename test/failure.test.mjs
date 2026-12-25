@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NOT_LOGGED_IN, knownFailure } from "../lib/failure.mjs";
+import { GROK_NOT_LOGGED_IN, NOT_LOGGED_IN, knownFailure } from "../lib/failure.mjs";
 
 const ev = (result, extra = {}) => ({ type: "result", is_error: true, result, ...extra });
 
@@ -23,4 +23,17 @@ test("knownFailure: none when the agent answered, or for other failures", () => 
   assert.equal(knownFailure({ agentExit: 0, resultEvent: ev("hit your limit… RESULT: DONE"), hasResultLine: true }), null);
   assert.equal(knownFailure({ agentExit: 1, resultEvent: ev("something else broke"), hasResultLine: false }), null);
   assert.equal(knownFailure({ agentExit: 1, resultEvent: null, hasResultLine: false }), null);
+});
+
+test("knownFailure: Grok Build's errors[] name the cause, and never blame Claude", () => {
+  const grok = (errors, extra = {}) => knownFailure({
+    agentExit: 1, hasResultLine: false, model: "grok",
+    resultEvent: { type: "result", subtype: "error_during_execution", is_error: true, errors, ...extra },
+  });
+  // The real message of a logged-out grok 2.0.25.
+  assert.equal(grok(["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"]), GROK_NOT_LOGGED_IN);
+  assert.match(grok(["429 Too Many Requests"]), /^Grok usage limit reached/);
+  assert.equal(grok(["something\nbroke"]), "Grok: something broke");
+  assert.equal(grok(["about a rate limit"], { is_error: false }), null);
+  assert.equal(knownFailure({ agentExit: 3, resultEvent: null, hasResultLine: false, model: "grok-4.7" }), null);
 });

@@ -7,7 +7,7 @@ const inputs = agent.slice(agent.indexOf("workflow_dispatch:"), agent.indexOf("\
 
 test("agent.yml: a dispatch can pin one job to more runner labels; empty keeps AIQ_RUNNER_LABELS", () => {
   assert.match(inputs, /\n {6}runner_labels:\n(?: {8}.*\n)*? {8}required: false\n {8}type: string\n/);
-  assert.match(agent, /runner_labels: \$\{\{ inputs\.runner_labels \|\| vars\.AIQ_RUNNER_LABELS \|\| '\["claude-agent"\]' \}\}/);
+  assert.match(agent, /runner_labels: \$\{\{ inputs\.runner_labels \|\| inputs\.model == 'grok' && \(vars\.AIQ_GROK_RUNNER_LABELS \|\| '\[\"grok-agent\"\]'\) \|\| vars\.AIQ_RUNNER_LABELS \|\| '\["claude-agent"\]' \}\}/);
 });
 
 test("agent.yml: stays within GitHub's workflow_dispatch input cap", () => {

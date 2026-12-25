@@ -3,6 +3,7 @@
 //
 //   board.mjs --owner <login> --project <number> --url <issue-or-pr-url> --field <name> --value <option>
 //             [--fallback <option>] [--date-field "Gated until" --date YYYY-MM-DD]
+//             [--keep-time-gate] [--tz America/New_York]
 //
 // --fallback: options (comma list, first one the field has wins) to set instead when the field has
 // no --value option (a board set up before the Blocked column), or when the --date write can't be
@@ -10,13 +11,22 @@
 // --date: also sets the Date field --date-field (default "Gated until") on the item, before the
 // single-select, so a Time gated item never sits on the board without its date. A value that isn't
 // a real YYYY-MM-DD date is ignored with a warning and the fallback column is used.
+// --keep-time-gate: the job's final column. If this item's Gated until is still after today
+// (--tz, else $AIQ_TZ, else UTC), leave it Time gated instead of writing --value, and don't
+// touch the date. The result is already in the log and the repo finish hook (issue #38). A
+// --value of Time gated still writes, so a run that sets its own gated-until= date does.
+// Reading the current date is one `gh api graphql` call on that issue or PR (not a full-board
+// list). If the read fails, the step sets --value as usual; the sweep puts an open Done item
+// with a future date back to Time gated.
 //
-// Uses only `gh project ...` subcommands (no raw GraphQL), so it works through wrappers that
-// restrict gh to those, such as a GitHub App bot wrapper. Set AIQ_GH to the command to run
-// (split on spaces, e.g. "node scripts/gh-bot.mjs"); default "gh". The token needs project access.
+// The column writes use `gh project ...` subcommands (no raw GraphQL), so they work through
+// wrappers that restrict gh to those, such as a GitHub App bot wrapper. Set AIQ_GH to the
+// command to run (split on spaces, e.g. "node scripts/gh-bot.mjs"); default "gh". The token
+// needs project access.
 // The item is added to the board if it is not on it yet (item-add is idempotent).
 // Exit 0 on success, 1 on any failure (the workflow step treats board errors as non-fatal).
 import fs from "node:fs";
+import { dayIn, gateStillShut, TIME_GATED } from "../lib/board-sweep.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
@@ -28,11 +38,13 @@ const owner = arg("--owner");
 const project = arg("--project");
 const url = arg("--url");
 const fieldName = arg("--field") ?? "Agent";
-const value = arg("--value");
+let value = arg("--value");
 const fallback = arg("--fallback");
 const dateField = arg("--date-field") || "Gated until";
-const date = arg("--date") ?? "";
+let date = arg("--date") ?? "";
 const dryRun = process.argv.includes("--dry-run");
+const keepTimeGate = process.argv.includes("--keep-time-gate");
+const tz = arg("--tz") || process.env.AIQ_TZ || "UTC";
 
 for (const [k, v] of Object.entries({ owner, project, url, value })) {
   if (!v) {
@@ -62,7 +74,56 @@ function warn(title, msg) {
   console.log(`::warning title=${title}::${String(msg).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`);
 }
 
+function note(line) {
+  console.log(line);
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + "\n"); } catch {}
+}
+
+/**
+ * This issue or PR's column and Gated until on this project, or null when it isn't on the
+ * project (or the read failed; the caller then sets --value). One item, not the whole board.
+ */
+function readGate() {
+  const on = /\/pull\/\d+\/?$/.test(url) ? "PullRequest" : "Issue";
+  const q = `query($url:URI!,$field:String!,$gate:String!){
+    resource(url:$url){ ... on ${on} { projectItems(first:100){ nodes{
+      project{ number owner{ login } }
+      column: fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue { name } }
+      gate: fieldValueByName(name:$gate){ ... on ProjectV2ItemFieldDateValue { date } }
+    } } } } }`;
+  let data;
+  try {
+    data = JSON.parse(gh(["api", "graphql", "-f", `query=${q}`, "-f", `url=${url}`, "-f", `field=${fieldName}`, "-f", `gate=${dateField}`]));
+  } catch (e) {
+    warn("Board gate not read", `${e.message}; setting ${value} anyway`);
+    return null;
+  }
+  if (data.errors?.length) {
+    warn("Board gate not read", `${data.errors.map((e) => e.message).join("; ")}; setting ${value} anyway`);
+    return null;
+  }
+  const nodes = data.data?.resource?.projectItems?.nodes ?? [];
+  const hit = nodes.find((n) => String(n?.project?.number) === String(project) && (n?.project?.owner?.login ?? "").toLowerCase() === owner.toLowerCase());
+  if (!hit) return null;
+  return { column: hit.column?.name ?? null, gate: hit.gate?.date ?? null };
+}
+
 try {
+  // A shut gate wins over the result column. A run whose own result is Time gated still
+  // writes that column and its date below. `keptGate` is the date to preserve.
+  let keptGate = null;
+  if (keepTimeGate && value.toLowerCase() !== TIME_GATED.toLowerCase()) {
+    const cur = readGate();
+    if (cur && gateStillShut(cur.gate, dayIn(Date.now(), tz))) {
+      if ((cur.column ?? "").toLowerCase() === TIME_GATED.toLowerCase()) {
+        note(`board: keeping ${fieldName}=${TIME_GATED} until ${cur.gate} (not ${value}) for ${url}`);
+        process.exit(0);
+      }
+      keptGate = cur.gate;
+    }
+  }
+
   const proj = JSON.parse(gh(["project", "view", project, "--owner", owner, "--format", "json"]));
   const fields = JSON.parse(gh(["project", "field-list", project, "--owner", owner, "--format", "json", "--limit", "100"]));
   const field = fields.fields.find((f) => f.name === fieldName);
@@ -70,6 +131,15 @@ try {
   const findOption = (v) => (v ? (field.options ?? []).find((o) => o.name.toLowerCase() === v.toLowerCase()) : undefined);
   const names = (field.options ?? []).map((o) => o.name).join(", ");
   const findFallback = () => (fallback ?? "").split(",").map((v) => findOption(v.trim())).find(Boolean);
+  if (keptGate) {
+    if (findOption(TIME_GATED)) {
+      note(`board: ${dateField} ${keptGate} is still ahead; ${fieldName}=${TIME_GATED} instead of ${value} for ${url}`);
+      value = TIME_GATED;
+      date = "";
+    } else {
+      warn("Board column missing", `field "${fieldName}" has no option "${TIME_GATED}"; set ${value} anyway (add the column: setup-board.mjs)`);
+    }
+  }
   let option = findOption(value);
   if (!option) {
     const fb = findFallback();

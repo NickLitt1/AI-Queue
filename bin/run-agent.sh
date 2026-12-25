@@ -11,10 +11,10 @@
 #   AIQ_DEPS_STATE        restored|installed|none, from deps-cache.sh (adds a line to the prompt)
 #   AIQ_TARGET_REPO       owner/name of the repo in this checkout (default: $GITHUB_REPOSITORY)
 #   AIQ_RUN_URL           link to this Actions run (added to the prompt)
-#   AIQ_MODEL             model alias or id (default: sonnet)
+#   AIQ_MODEL             model alias or id (default: sonnet); "grok" or "grok-<version>" runs Grok Build
 #   AIQ_EXTRA_PREAMBLE    path, relative to the checkout, of repo-specific rules to append (optional)
-#   AIQ_MCP=1             keep MCP servers / connectors (default off: --strict-mcp-config)
-#   AIQ_SKILLS=1          keep skills and slash commands (default off: --disable-slash-commands)
+#   AIQ_MCP=1             keep MCP servers / connectors (default off)
+#   AIQ_SKILLS=1          keep skills and slash commands (default off)
 #   AIQ_RESUME            session id to resume (optional; the session must exist on this runner)
 #   AIQ_OUT_DIR           where transcript.jsonl, result.json and prompt.md go (required)
 #   AIQ_NICE=0            don't lower CPU / IO priority (default: nice 19, ionice best-effort 7)
@@ -92,17 +92,9 @@ fi
 } > "$PROMPT_FILE" || { echo "::error title=run-agent::building the prompt failed (see the lines above)"; exit 2; }
 
 # --- launch -----------------------------------------------------------------
-# Lean launch: no MCP servers or connectors, no skills, and tools an unattended job never uses denied,
-# which keeps their definitions out of every turn's context.
-LEAN_SETTINGS='{"permissions":{"deny":["Workflow","ScheduleWakeup","ReportFindings","CronCreate","CronDelete","CronList","RemoteTrigger","PushNotification","DesignSync","NotebookEdit","EnterWorktree","ExitWorktree"]}}'
-ARGS=(-p --output-format stream-json --verbose
-      --permission-mode bypassPermissions --dangerously-skip-permissions
-      --model "$MODEL" --settings "$LEAN_SETTINGS")
-[[ "${AIQ_MCP:-0}" == 1 ]] || ARGS+=(--strict-mcp-config)
-[[ "${AIQ_SKILLS:-0}" == 1 ]] || ARGS+=(--disable-slash-commands)
-if [[ -n "${AIQ_RESUME:-}" ]]; then
-  if [[ "$AIQ_RESUME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$ ]]; then ARGS+=(--resume "$AIQ_RESUME")
-  else echo "run-agent: malformed AIQ_RESUME ignored" >&2; fi
+if [[ -n "${AIQ_RESUME:-}" && ! "$AIQ_RESUME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$ ]]; then
+  echo "run-agent: malformed AIQ_RESUME ignored" >&2
+  AIQ_RESUME=""
 fi
 
 PRIO=()
@@ -111,23 +103,54 @@ if [[ "${AIQ_NICE:-1}" != 0 ]]; then
   command -v ionice >/dev/null && PRIO+=(ionice -c 2 -n 7)
 fi
 
-command -v claude >/dev/null || { echo "run-agent: claude not on PATH ($PATH)" >&2; exit 127; }
-# Without node the formatter dies and claude would run with nobody reading its output.
+# The model picks the CLI: "grok" (its default model) or "grok-<version>" runs Grok Build, the rest Claude.
+case "$MODEL" in grok|grok-*) CLI=grok ;; *) CLI=claude ;; esac
+command -v "$CLI" >/dev/null || { echo "run-agent: $CLI not on PATH ($PATH)" >&2; exit 127; }
+# Without node the formatter dies and the agent would run with nobody reading its output.
 command -v node >/dev/null || { echo "run-agent: node not on PATH ($PATH)" >&2; exit 127; }
-# Fail fast, with a reason the summary shows, when this host can't run Claude: an expired login
-# otherwise looks like a 0-second "success" with no RESULT line.
-if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]]; then
-  if ! claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
-    echo "::error title=Claude is not logged in on $(hostname)::Run 'claude setup-token' on this host and put CLAUDE_CODE_OAUTH_TOKEN=... in ~/.config/ai-queue/runner.env (mode 600), then restart the runner; or run 'claude auth login'."
-    echo 3 > "$AIQ_OUT_DIR/agent-exit"
-    exit 3
-  fi
-fi
-echo "run-agent: claude $(claude --version 2>/dev/null | head -1) · model $MODEL · mcp ${AIQ_MCP:-0} · skills ${AIQ_SKILLS:-0}${AIQ_RESUME:+ · resume $AIQ_RESUME}"
 
-# The prompt goes in on stdin so issue text never lands in argv (ps, /proc, error messages).
-"${PRIO[@]}" claude "${ARGS[@]}" < "$PROMPT_FILE" 2> >(sed -u 's/^/stderr│ /' >&2) \
-  | node "$ROOT/bin/format-stream.mjs" --jsonl "$AIQ_OUT_DIR/transcript.jsonl" --result "$AIQ_OUT_DIR/result.json"
+if [[ "$CLI" == grok ]]; then
+  # streaming-messages-json has the same event shapes as Claude's stream-json, so one formatter reads
+  # both. --trust loads the repo's own AGENTS.md / CLAUDE.md, which a headless run skips otherwise.
+  # A missing login needs no check here: grok ends at once with an error result finish.mjs names.
+  ARGS=(--prompt-file "$PROMPT_FILE" --output-format streaming-messages-json
+        --always-approve --trust --no-auto-update --no-plan --no-memory
+        # Tools an unattended job never uses, as in Claude's lean launch below.
+        --disallowed-tools "ask_user_question,send_feedback,scheduler_create,scheduler_delete,scheduler_list,workflow,image_gen,image_edit,image_to_video,reference_to_video")
+  [[ "$MODEL" == grok ]] || ARGS+=(--model "$MODEL")
+  if [[ "${AIQ_MCP:-0}" != 1 ]]; then
+    export GROK_CLAUDE_MCPS_ENABLED=0 GROK_CURSOR_MCPS_ENABLED=0
+    ARGS+=(--deny 'MCPTool(*)')
+  fi
+  [[ "${AIQ_SKILLS:-0}" == 1 ]] || export GROK_CLAUDE_SKILLS_ENABLED=0 GROK_CURSOR_SKILLS_ENABLED=0
+  STDIN=/dev/null
+else
+  # Lean launch: no MCP servers or connectors, no skills, and tools an unattended job never uses denied,
+  # which keeps their definitions out of every turn's context.
+  LEAN_SETTINGS='{"permissions":{"deny":["Workflow","ScheduleWakeup","ReportFindings","CronCreate","CronDelete","CronList","RemoteTrigger","PushNotification","DesignSync","NotebookEdit","EnterWorktree","ExitWorktree"]}}'
+  ARGS=(-p --output-format stream-json --verbose
+        --permission-mode bypassPermissions --dangerously-skip-permissions
+        --model "$MODEL" --settings "$LEAN_SETTINGS")
+  [[ "${AIQ_MCP:-0}" == 1 ]] || ARGS+=(--strict-mcp-config)
+  [[ "${AIQ_SKILLS:-0}" == 1 ]] || ARGS+=(--disable-slash-commands)
+  # Fail fast, with a reason the summary shows, when this host can't run Claude: an expired login
+  # otherwise looks like a 0-second "success" with no RESULT line.
+  if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]]; then
+    if ! claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+      echo "::error title=Claude is not logged in on $(hostname)::Run 'claude setup-token' on this host and put CLAUDE_CODE_OAUTH_TOKEN=... in ~/.config/ai-queue/runner.env (mode 600), then restart the runner; or run 'claude auth login'."
+      echo 3 > "$AIQ_OUT_DIR/agent-exit"
+      exit 3
+    fi
+  fi
+  STDIN="$PROMPT_FILE"
+fi
+[[ -z "${AIQ_RESUME:-}" ]] || ARGS+=(--resume "$AIQ_RESUME")
+echo "run-agent: $CLI $("$CLI" --version 2>/dev/null | head -1) · model $MODEL · mcp ${AIQ_MCP:-0} · skills ${AIQ_SKILLS:-0}${AIQ_RESUME:+ · resume $AIQ_RESUME}"
+
+# The prompt goes in on stdin (Claude) or as a file (Grok), so issue text never lands in argv (ps,
+# /proc, error messages).
+"${PRIO[@]}" "$CLI" "${ARGS[@]}" < "$STDIN" 2> >(sed -u 's/^/stderr│ /' >&2) \
+  | node "$ROOT/bin/format-stream.mjs" --cli "$CLI" --jsonl "$AIQ_OUT_DIR/transcript.jsonl" --result "$AIQ_OUT_DIR/result.json"
 codes=("${PIPESTATUS[@]}")
 EC="${codes[0]}"
 if [[ "${codes[1]}" != 0 ]]; then
