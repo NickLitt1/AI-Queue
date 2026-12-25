@@ -210,6 +210,9 @@ jobs:
       BOARD_NUMBER: ${{ inputs.project_number }}
       BOARD_FIELD: ${{ inputs.project_field }}
       AIQ_GH: ${{ inputs.gh_command }}
+      # Same clock as the watch sweep (the caller's AIQ_TZ). finish.mjs and the final
+      # column step both judge "after today" in it. Unset on the caller = UTC.
+      AIQ_TZ: ${{ vars.AIQ_TZ || 'UTC' }}
       TARGET_REPO: ${{ inputs.repo || github.repository }}
       HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
     steps:
@@ -441,7 +444,9 @@ jobs:
           GATED_UNTIL: ${{ steps.finish.outputs.gated_until }}
           GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
         run: |
-          args=(--owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS")
+          # --keep-time-gate: a Gated until still after today (AIQ_TZ) stays Time gated.
+          # The result column is already in the log and the repo finish hook.
+          args=(--owner "$BOARD_OWNER" --project "$BOARD_NUMBER" --url "$URL" --field "$BOARD_FIELD" --value "$STATUS" --keep-time-gate)
           # A board without the newer columns (or the date field) still gets a column, never stays Running.
           case "$STATUS" in
             "Time gated")

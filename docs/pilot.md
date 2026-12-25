@@ -24,15 +24,20 @@ to decide whether the board + runners design replaces it.
 | `RESULT: PARTIAL / FAIL …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
 | error, max turns, timeout, cancel | Failed |
 
+An item whose `Gated until` is still ahead stays **Time gated** when the job finishes, whichever row
+above the result was. The `RESULT:` line is still in the summary and, through the repo finish hook,
+in the job-status record. The sweep puts an open Done item back too, if a finish wrote Done over a
+shut gate.
+
 Needs human means a person has to act: the run said so with `needs-human=<go|secret|decision|prod-write|hand-merge>`,
 or it ended without a `RESULT:` line. **Blocked** is waiting on something else (another PR, the job's
 time limit, infrastructure) and isn't counted as anyone's. `gated-until=` on the RESULT line is how a
 run says "nothing moves before this date"; `needs-human=` wins when both are there.
 
 The control repo's watch job later moves In review, Needs human, Blocked and Failed items to Done when
-the issue's own PR merges, and Needs human / Blocked / Failed ones after 3 days with no change. An item whose
-`Gated until` date is still ahead moves to **Time gated** instead and comes back to Needs human on
-that date (see [architecture](architecture.md)).
+the issue's own PR merges, and Needs human / Blocked / Failed ones after 3 days with no change. An open
+item whose `Gated until` date is still ahead moves to **Time gated** from any column except Running
+(Done included) and comes back to Needs human on that date (see [architecture](architecture.md)).
 
 The pilot uses its own field, not the board's `Status`, so it can't fight with anything that already
 writes `Status`.

@@ -58,6 +58,10 @@ commits and PR land in the public repo, as with any contributor.
    the finish step's `gated_until` output; the final-column board step writes it to `Gated until`
    (finish runs on the App token, which can't reach a user-owned board). A board missing the
    `Blocked` column or the date field gets the fallback column (Blocked, then Needs human) and a warning.
+   If that item's `Gated until` is still after today, the final step keeps **Time gated** instead of
+   the result column and leaves the date alone (a passing run must not end a gate early). The result
+   is still the summary's column and the value the repo finish hook gets. "Today" is the caller's
+   `AIQ_TZ` variable, else UTC, the same clock the sweep uses.
    When that column is Needs human, it also posts one comment on the issue (or PR) with the job id,
    the `RESULT:` line and the run link (once per job id; input `explain_needs_human`, default on).
 5. The run keeps the log, the `transcript` artifact and the summary. The board item moves.
@@ -216,9 +220,11 @@ It also handles **Time gated** work, which nobody can move before a date (the en
 pilot's week). The date is the board's `Gated until` Date field, the first day the gate is open,
 judged in `AIQ_TZ` (input `timezone`, default UTC):
 
-- an open item in Ready, In review, Needs human, Blocked or Failed with a future `Gated until` moves
-  to Time gated (Running is left alone mid-job). A run that ends `RESULT: BLOCKED …
-  gated-until=YYYY-MM-DD` sets the date and the column itself;
+- an open item with a future `Gated until` moves to Time gated from any column except Running
+  (a job is mid-run). Done is included, so a finish that wrote Done over a still-shut gate is put
+  back on the next sweep. A run that ends `RESULT: BLOCKED …
+  gated-until=YYYY-MM-DD` sets the date and the column itself; the job's final board step keeps an
+  existing future date in Time gated immediately, so the card does not sit in Done until that sweep;
 - a Time gated item never expires, and on its date goes back to Needs human for someone to pick
   up. One with no date stays where a person put it.
 
