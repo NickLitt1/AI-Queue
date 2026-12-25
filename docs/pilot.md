@@ -21,7 +21,8 @@ to decide whether the board + runners design replaces it.
 | `RESULT: PARKED …` | In review |
 | `RESULT: BLOCKED … gated-until=YYYY-MM-DD` (a real date after today) | Time gated, with `Gated until` set to that date |
 | `RESULT: BLOCKED …` with no `needs-human=` (or a bad or past `gated-until=`) | Blocked |
-| `RESULT: PARTIAL / FAIL …`, no `RESULT:` line, or any `needs-human=` marker | Needs human |
+| `RESULT: PARTIAL …` naming a dependency (`blocked-by=#N`, `waits on #N`) or an infra/date wait (slate, window, reset, quota, runner busy) | Blocked (Time gated with a future `gated-until=`) |
+| `RESULT: PARTIAL / FAIL …` otherwise, no `RESULT:` line, or a `needs-human=` marker in the person categories | Needs human |
 | error, max turns, timeout, cancel | Failed |
 
 An item whose `Gated until` is still ahead stays **Time gated** when the job finishes, whichever row
@@ -29,7 +30,7 @@ above the result was. The `RESULT:` line is still in the summary and, through th
 in the job-status record. The sweep puts an open Done item back too, if a finish wrote Done over a
 shut gate.
 
-Needs human means a person has to act: the run said so with `needs-human=<go|secret|decision|prod-write|hand-merge>`,
+Needs human means a person has to act (set the repo variable `AIQ_HUMAN_CATEGORIES`, e.g. `secret,prod-write,hand-merge,decision`, to limit which `needs-human=` tags count; unset means any, and another tag goes to Blocked): the run said so with `needs-human=<go|secret|decision|prod-write|hand-merge>`,
 or it ended without a `RESULT:` line. **Blocked** is waiting on something else (another PR, the job's
 time limit, infrastructure) and isn't counted as anyone's. `gated-until=` on the RESULT line is how a
 run says "nothing moves before this date"; `needs-human=` wins when both are there.
@@ -37,7 +38,7 @@ run says "nothing moves before this date"; `needs-human=` wins when both are the
 The control repo's watch job later moves In review, Needs human, Blocked and Failed items to Done when
 the issue's own PR merges, and Needs human / Blocked / Failed ones after 3 days with no change. An open
 item whose `Gated until` date is still ahead moves to **Time gated** from any column except Running
-(Done included) and comes back to Needs human on that date (see [architecture](architecture.md)).
+(Done included) and comes back to Ready on that date (see [architecture](architecture.md)).
 
 The pilot uses its own field, not the board's `Status`, so it can't fight with anything that already
 writes `Status`.

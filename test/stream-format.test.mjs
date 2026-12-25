@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { decideStatus, formatEvent, guard, isCalendarDate, parseResultLine, redact, fmtDuration, plural, today } from "../lib/stream-format.mjs";
+import { decideStatus, formatEvent, guard, isCalendarDate, parseHumanCategories, isHumanCategory, parseResultLine, redact, fmtDuration, plural, today } from "../lib/stream-format.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -184,4 +184,37 @@ test("Grok: a token in a command's byte-array output is redacted from the log, t
     assert.equal(text.match(/REDACTED:github-token/g).length >= 3, true);
   }
   assert.match(r.stdout, /┆ exit: 0\n┆ line one\n/);
+});
+
+// Issue #53: Needs human only for a person step.
+test("decideStatus: dependency and infra waits go to Blocked/Time gated; only person categories are Needs human", () => {
+  const ok = (result) => ({ type: "result", subtype: "success", is_error: false, result });
+  const people = ["secret", "prod-write", "hand-merge", "decision"];
+  const d = (text, humanCategories = people) => decideStatus({ agentExit: 0, resultEvent: ok(text), today: "2026-12-25", humanCategories });
+  // CPF2#4604 / #4614: PR waits on #4765.
+  assert.equal(d("RESULT: PARKED #4653 waits on #4765").status, "In review");
+  assert.equal(d("RESULT: PARTIAL PR open, blocked-by=#4765").status, "Blocked");
+  assert.equal(d("RESULT: BLOCKED starts after #4765").status, "Blocked");
+  // CPF2#4451 / #4562: infra and date waits.
+  assert.equal(d("RESULT: PARTIAL waiting for a slate-free window").status, "Blocked");
+  assert.equal(d("RESULT: PARTIAL waiting for the billing-cycle reset").status, "Blocked");
+  const g = d("RESULT: PARTIAL waiting for the billing reset gated-until=2027-01-01");
+  assert.equal(g.status, "Time gated");
+  assert.equal(g.gatedUntil, "2027-01-01");
+  // Unexplained PARTIAL stays with a person.
+  assert.equal(d("RESULT: PARTIAL tests").status, "Needs human");
+  // needs-human=go over a CI run that never started is not a person step.
+  const go = d("RESULT: BLOCKED CI run never started needs-human=go");
+  assert.equal(go.status, "Blocked");
+  assert.match(go.why, /needs-human=go is not a person category/);
+  assert.equal(d("RESULT: BLOCKED merge it needs-human=hand-merge").status, "Needs human");
+  // No list: any category is a person step (today's behaviour).
+  assert.equal(d("RESULT: BLOCKED CI never started needs-human=go", null).status, "Needs human");
+});
+
+test("parseHumanCategories / isHumanCategory", () => {
+  assert.deepEqual(parseHumanCategories("Secret, hand-merge\ndecision"), ["secret", "hand-merge", "decision"]);
+  assert.equal(parseHumanCategories(""), null);
+  assert.ok(isHumanCategory("go", null));
+  assert.ok(!isHumanCategory("go", ["secret"]));
 });
