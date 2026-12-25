@@ -109,10 +109,10 @@ test("a gated Needs human item is not expired by stale_days (it moves to Time ga
   assert.equal(sweepDecision(gatedItem("Time gated", "2027-04-06"), { now: NOW, staleDays: 3 }), null);
 });
 
-test("on its day a Time gated item goes back to Needs human; the day is the board's zone", () => {
+test("on its day a Time gated item goes back to Ready (CPF2#2513); the day is the board's zone", () => {
   // Gate Dec 17: open in UTC at 03:30Z, still shut in New York (Dec 16 there).
   assert.deepEqual(sweepDecision(gatedItem("Time gated", "2026-12-17"), { now: LATE, tz: "UTC" }), {
-    value: "Needs human",
+    value: "Ready",
     why: "gate passed (Gated until 2026-12-17)",
   });
   assert.equal(sweepDecision(gatedItem("Time gated", "2026-12-17"), { now: LATE, tz: "America/New_York" }), null);
