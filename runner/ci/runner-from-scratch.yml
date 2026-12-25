@@ -1,0 +1,116 @@
+# STAGED HERE because the agent that wrote it can't push workflow files. A maintainer moves it:
+#   git mv runner/ci/runner-from-scratch.yml .github/workflows/runner-from-scratch.yml
+#
+# The hardened runner installer (#54), from scratch on a clean GitHub-hosted Ubuntu VM (which has
+# sudo): one install command with a dummy GitHub App and a local stub GitHub, then --check, then a
+# rerun that must change nothing, then proof that --check catches a broken job env.
+# No secrets and no real runner registration (--no-register). It runs on every change, so it can be
+# a required check for changes under runner/ and the credential helper.
+name: runner-from-scratch
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  hardened-install:
+    # GitHub-hosted on purpose: this repo is public, so no self-hosted runner may take its jobs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Dummy App, stub GitHub, fake agent CLI
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/stub"
+          mkdir -p "$s/repos/acme"
+          # A throwaway App key made here; the stub checks the App JWT against its public half.
+          openssl genrsa -out "$s/app-key.pem" 2048 2>/dev/null
+          openssl rsa -in "$s/app-key.pem" -pubout -out "$s/app-pub.pem" 2>/dev/null
+          git init -q -b main "$s/src"
+          git -C "$s/src" -c user.name=ci -c user.email=ci@example.invalid commit -q --allow-empty -m init
+          git clone -q --bare "$s/src" "$s/repos/acme/widgets.git"
+          git clone -q --bare "$s/src" "$s/repos/acme/control.git"
+          nohup node test/stub-github.mjs --repos "$s/repos" --public-key "$s/app-pub.pem" --app-id 12345 \
+            --port-file "$s/port" > "$s/stub.log" 2>&1 &
+          for _ in $(seq 50); do [[ -s "$s/port" ]] && break; sleep 0.2; done
+          stub="http://127.0.0.1:$(cat "$s/port")"
+          # A dummy agent OAuth token: the install log must never show it.
+          printf 'dummy-oauth-%s\n' "$(openssl rand -hex 16)" > "$s/oauth"
+          sudo install -d -m 0755 /opt/fake-agent/bin
+          printf '#!/bin/sh\necho fake agent\n' | sudo tee /opt/fake-agent/bin/claude > /dev/null
+          sudo chmod 0755 /opt/fake-agent/bin/claude
+          node_dir="$(dirname "$(readlink -f "$(command -v node)")")"
+          {
+            echo "S=$s"
+            echo "INSTALL_ARGS=--user aiq-runner --auth app --repo acme/control --name ci-slot-1 --app-id 12345 --app-key $s/app-key.pem --oauth-token-file $s/oauth --admin-user $USER --sudoers --serve acme/widgets,acme/control --git-base $stub --api-base $stub/api --path-prepend /opt/fake-agent/bin:$node_dir --no-register"
+          } >> "$GITHUB_ENV"
+
+      - name: Install from scratch (one sudo command, ends with --check)
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086  # INSTALL_ARGS holds space-free words
+          sudo runner/install-runner.sh $INSTALL_ARGS 2>&1 | tee "$S/install-1.log"
+          grep -q 'install-runner --check: ci-slot-1 PASS' "$S/install-1.log"
+
+      - name: No secret values in the install output
+        run: |
+          if grep -qFf "$S/oauth" "$S/install-1.log"; then echo "::error::OAuth token in the log"; exit 1; fi
+          if grep -q 'PRIVATE KEY' "$S/install-1.log"; then echo "::error::key material in the log"; exit 1; fi
+          sudo test "$(sudo stat -c '%a %U' /etc/ai-queue/runner-ci-slot-1.secrets.env)" = "600 root"
+          sudo grep -qFf "$S/oauth" /etc/ai-queue/runner-ci-slot-1.secrets.env
+
+      - name: Rerun changes nothing
+        run: |
+          set -o pipefail
+          snap() {
+            sudo find /etc/ai-queue /etc/systemd/system/aiq-runner-ci-slot-1.service /etc/sudoers.d/aiq-runner-ci-slot-1 \
+              /opt/ai-queue /var/lib/aiq-runner -printf '%y %m %u %g %s %T@ %p\n' | sort
+            sudo find /etc/ai-queue /opt/ai-queue /var/lib/aiq-runner -type f -exec sha256sum {} + | sort
+            getent passwd aiq-runner
+          }
+          snap > "$S/before"
+          # shellcheck disable=SC2086
+          sudo runner/install-runner.sh $INSTALL_ARGS 2>&1 | tee "$S/install-2.log"
+          grep -q '^install-runner: 0 changes$' "$S/install-2.log"
+          grep -q 'install-runner --check: ci-slot-1 PASS' "$S/install-2.log"
+          snap > "$S/after"
+          diff "$S/before" "$S/after"
+
+      - name: --check on its own
+        run: sudo runner/install-runner.sh --check
+
+      - name: --check catches a job env without the long-job fix, and a rerun repairs it
+        run: |
+          set -o pipefail
+          envf=/etc/ai-queue/runner-ci-slot-1.env
+          sudo sed -i '/^GIT_CONFIG_KEY_3=/d; /^GIT_CONFIG_VALUE_3=/d; s/^GIT_CONFIG_COUNT=4$/GIT_CONFIG_COUNT=3/' "$envf"
+          # shellcheck disable=SC2024  # the log is ours, not root's
+          if sudo runner/install-runner.sh --check --name ci-slot-1 > "$S/neg-1.log" 2>&1; then
+            cat "$S/neg-1.log"; echo "::error::--check passed without the extraheader entry"; exit 1
+          fi
+          grep 'FAIL' "$S/neg-1.log"
+          # shellcheck disable=SC2086
+          sudo runner/install-runner.sh $INSTALL_ARGS 2>&1 | tee "$S/repair-1.log"
+          grep -q 'install-runner --check: ci-slot-1 PASS' "$S/repair-1.log"
+
+      - name: --check catches a job env without AIQ_APP_DIR (checkout's temp HOME)
+        run: |
+          set -o pipefail
+          sudo sed -i '/^AIQ_APP_DIR=/d' /etc/ai-queue/runner-ci-slot-1.env
+          # shellcheck disable=SC2024  # the log is ours, not root's
+          if sudo runner/install-runner.sh --check --name ci-slot-1 > "$S/neg-2.log" 2>&1; then
+            cat "$S/neg-2.log"; echo "::error::--check passed without AIQ_APP_DIR"; exit 1
+          fi
+          grep 'FAIL' "$S/neg-2.log"
+          # shellcheck disable=SC2086
+          sudo runner/install-runner.sh $INSTALL_ARGS 2>&1 | tee "$S/repair-2.log"
+          grep -q 'install-runner --check: ci-slot-1 PASS' "$S/repair-2.log"
+
+      - name: Stub log (on failure)
+        if: failure()
+        run: cat "$S/stub.log" || true
