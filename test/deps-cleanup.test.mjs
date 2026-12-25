@@ -98,9 +98,20 @@ test("cleanup (self mode) removes build output but keeps the clone, the cache, a
   const old = new Date(Date.now() - 30 * 86400e3);
   fs.utimesSync(path.join(sess, "old.jsonl"), old, old);
 
-  const r = spawnSync("bash", [cleanup, "self", d], { encoding: "utf8", env: s.env });
+  // Grok sessions are directories: a stale one goes whole, one with any recent file stays whole.
+  const gsess = path.join(s.base, ".grok/sessions", encodeURIComponent(d));
+  for (const n of ["stale", "used"]) {
+    fs.mkdirSync(path.join(gsess, n), { recursive: true });
+    fs.writeFileSync(path.join(gsess, n, "a"), "");
+    fs.utimesSync(path.join(gsess, n, "a"), old, old);
+  }
+  fs.writeFileSync(path.join(gsess, "used", "b"), "");
+
+  const r = spawnSync("bash", [cleanup, "self", d], { encoding: "utf8", env: { ...s.env, GROK_HOME: "" } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(fs.existsSync(path.join(d, "node_modules")), false);
+  assert.deepEqual(fs.readdirSync(gsess), ["used"]);
+  assert.deepEqual(fs.readdirSync(path.join(gsess, "used")), ["a", "b"]);
   assert.ok(fs.existsSync(path.join(d, "package-lock.json")), "tracked files stay");
   const cache = path.join(s.env.AIQ_CACHE_DIR, "deps");
   assert.equal(fs.readdirSync(cache).filter((n) => !n.startsWith(".")).length, 1, "cache entry stays");

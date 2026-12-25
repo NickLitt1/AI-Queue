@@ -164,3 +164,24 @@ test("plural", () => {
   assert.equal(plural(3, "turn"), "3 turns");
   assert.equal(plural(0, "turn"), "0 turns");
 });
+
+test("Grok: a token in a command's byte-array output is redacted from the log, transcript and result", () => {
+  const token = "ghp_" + "a1B2".repeat(9);
+  const out = `line one\n${token}\n`;
+  const ev = (r) => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c", content: JSON.stringify(r) }] } });
+  const lines = [
+    ev({ type: "Bash", output: [...Buffer.from(out)], output_for_prompt: `exit: 0\n${out}` }),
+    ev({ type: "Unknown", chunks: [{ raw: [...Buffer.from(out)] }], note: `x\n${token}` }),
+    ev({ type: "ReadFile", FileContent: { content: `1→${token}` } }),
+  ];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-grokfmt-"));
+  const jsonl = path.join(dir, "t.jsonl");
+  const r = spawnSync("node", [path.join(root, "bin/format-stream.mjs"), "--cli", "grok", "--jsonl", jsonl], { input: lines.join("\n") + "\n", encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const saved = fs.readFileSync(jsonl, "utf8");
+  for (const text of [r.stdout, saved]) {
+    assert.ok(!text.includes(token) && !text.includes([...Buffer.from(token)].join(",")), text);
+    assert.equal(text.match(/REDACTED:github-token/g).length >= 3, true);
+  }
+  assert.match(r.stdout, /┆ exit: 0\n┆ line one\n/);
+});

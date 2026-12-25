@@ -3,12 +3,14 @@
 #
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123
 #   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f model=grok     # Grok Build
 #   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
 #   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f runner_labels='["claude-agent","big-host"]'
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
-# reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
+# reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_GROK_RUNNER_LABELS (JSON,
+# for model=grok, default ["grok-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
@@ -46,9 +48,10 @@ on:
         required: false
         type: string
       model:
+        description: "Claude model, or grok (Grok Build, on AIQ_GROK_RUNNER_LABELS runners)"
         required: false
         type: choice
-        options: [sonnet, opus, haiku]
+        options: [sonnet, opus, haiku, grok]
         default: sonnet
       ref:
         description: "Start from this branch/tag/SHA (empty = default branch)"
@@ -75,8 +78,9 @@ jobs:
       prompt: ${{ inputs.prompt }}
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
-      # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default.
-      runner_labels: ${{ inputs.runner_labels || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+      # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default
+      # for the model.
+      runner_labels: ${{ inputs.runner_labels || inputs.model == 'grok' && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]') || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.
