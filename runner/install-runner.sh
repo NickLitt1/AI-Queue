@@ -9,7 +9,7 @@
 # - --repo must be a PRIVATE repo: never attach a self-hosted runner to a public one.
 # - The runner is registered with --no-default-labels, so it has only the labels you give it and
 #   no workflow that asks for `self-hosted` (or `linux`, `x64`) can land on it.
-# - --path-prepend puts the agent CLIs (claude, node) on the jobs' PATH (set on the unit). The service
+# - --path-prepend puts the agent CLIs (claude, grok, node) on the jobs' PATH (set on the unit). The service
 #   does not read your login shell, so nvm / ~/.local/bin paths must be listed here.
 # - --cache-dir (default: aiq-cache beside the runner dir) holds the per-host git and dependency
 #   cache shared by this host's runners; keep it on the work dir's filesystem. --git-seeds lists
@@ -99,7 +99,7 @@ Environment=PATH=$RUN_PATH
 Environment=AIQ_CACHE_DIR=$CACHE_DIR
 ${SEEDS:+Environment=AIQ_GIT_SEEDS=$SEEDS
 }# Optional secrets for jobs, e.g. CLAUDE_CODE_OAUTH_TOKEN from \`claude setup-token\` (a long-lived
-# login for unattended runs). Keep it mode 600; the '-' means the file may be absent.
+# login for unattended runs) or XAI_API_KEY for Grok Build. Keep it mode 600; the '-' means the file may be absent.
 EnvironmentFile=-%h/.config/ai-queue/runner.env
 Restart=always
 RestartSec=10

@@ -102,6 +102,22 @@ A target repo can shape its jobs without changing AI-Queue:
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 
+## Claude or Grok
+
+The model picks the CLI (`bin/run-agent.sh`): `grok` (Grok Build's default model) or `grok-<version>`
+runs Grok Build, anything else Claude Code. Both get the same prompt, log, transcript, `RESULT:` line
+and board moves, and a PR's fix rounds use the model that opened it.
+
+In a control repo, `-f model=grok` jobs go to `AIQ_GROK_RUNNER_LABELS` (default `["grok-agent"]`),
+so they only reach hosts set up for Grok. To set one up, as the runner's user:
+
+1. Install Grok Build, then `grok login --device-code`, or put `XAI_API_KEY=...` in
+   `~/.config/ai-queue/runner.env` (mode 600) and restart the runner. A stored login wins over the key.
+2. Install a runner with the label: `runner/install-runner.sh --repo <control-repo> --name
+   <host>-grok-1 --labels grok-agent --path-prepend "$HOME/.local/bin:$(dirname "$(command -v node)")"`.
+
+Grok runs with `--trust`, so the repo's `AGENTS.md` / `CLAUDE.md`, permission rules and hooks load.
+
 ## Pace: decided at dispatch, shown on the board
 
 Runners listen all the time, like CI runners: an idle runner costs no AI usage, and a job only
@@ -213,5 +229,5 @@ built-in "Item closed" project workflow only sets `Status`, not `Agent`.)
 ## Next
 
 Tracked in #1: a dispatcher (board `Ready` → run when a runner is free), pacing (usage limits),
-resume on another runner, Grok runners, and a
+resume on another runner, and a
 template repo users can create from directly.

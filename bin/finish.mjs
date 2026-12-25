@@ -2,7 +2,7 @@
 // Reads the agent's exit code and result.json, decides the board column, writes the job summary
 // and step outputs.
 //
-//   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>]
+//   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>] [--model <the run's model>]
 //              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
 // With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
@@ -37,7 +37,7 @@ try {
 let decision = decideStatus({ agentExit, resultEvent, today: today(Date.now(), process.env.AIQ_TZ) });
 if (outcome === "cancelled") decision = { status: "Failed", why: "run cancelled" };
 // A failure with a known cause (no login, usage limit) says so instead of "no result event".
-const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result) });
+const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result), model: arg("--model") });
 if (known) decision = { status: "Failed", why: known };
 
 const r = decision.result;

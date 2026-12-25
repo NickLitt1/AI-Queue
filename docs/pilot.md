@@ -128,7 +128,6 @@ from a different ref than the workflow.
 - **Ending a run to wait for CI**: agents are told to end with `RESULT: PARKED` (→ In review), but
   nothing wakes them again when CI finishes.
 - **Resume on another runner**: `resume_session` only works on the runner that ran the session.
-- **Grok** runners.
 - **Dependency cache**: each run checks out fresh (`git clean`), so installs aren't reused.
 
 ## What to compare at the end

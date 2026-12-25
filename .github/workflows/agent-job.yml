@@ -1,4 +1,4 @@
-# Reusable workflow: run one Claude Code job on a self-hosted agent runner, keep the full transcript
+# Reusable workflow: run one Claude Code or Grok Build job on a self-hosted agent runner, keep the full transcript
 # in run history, and move the item on a Projects board.
 #
 # Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets): either the
@@ -54,6 +54,7 @@ on:
         type: string
         default: ""
       model:
+        description: 'Claude model alias or id, or "grok" / "grok-<version>" to run Grok Build. For Grok, also point runner_labels at runners whose host has the grok CLI logged in.'
         type: string
         default: sonnet
       ready_labels:
@@ -358,6 +359,7 @@ jobs:
         env:
           OUTCOME: ${{ steps.agent.outcome }}
           EXPLAIN: ${{ inputs.explain_needs_human }}
+          MODEL: ${{ inputs.model }}
           # Same identity as Track PR: the App token with auth=app, else the host's gh login.
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
@@ -369,7 +371,7 @@ jobs:
             nh_args=(--repo "$TARGET_REPO" --issue "$ISSUE" --pr "$PR" --job-id "$AIQ_JOB_ID"
               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           fi
-          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" "${nh_args[@]}"
+          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" --model "$MODEL" "${nh_args[@]}"
 
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.
