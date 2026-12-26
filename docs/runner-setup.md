@@ -3,11 +3,16 @@
 This guide sets up an agent runner host from scratch in the **hardened mode** of
 `runner/install-runner.sh`. One sudo command per host. Rerunning it is safe.
 
+> **Install node and the agent CLIs outside `/home` first.** The runner unit sets
+> `ProtectHome=tmpfs`, so jobs can't see `/home` or `/root`. node from nvm, or a CLI in
+> `~/.local/bin`, won't be found by jobs. Put them in `/usr/local/bin` or `/opt/...` and pass
+> their directories with `--path-prepend`. `--check` fails if one doesn't resolve.
+
 | | Quick start (`install-runner.sh --repo … --name …`) | Hardened (`sudo install-runner.sh --user … --auth app …`) |
 |---|---|---|
 | Jobs run as | you, as a systemd **user** service | a dedicated system user: no shell, no sudo, home 0700 |
 | Jobs can read | everything you can: your `gh` login, SSH keys, cloud and cluster configs, other tools' tokens | their own home only. Other users' homes are hidden (`ProtectHome=tmpfs`), and `NoNewPrivileges=yes` |
-| GitHub auth | your `gh` login and git credentials | GitHub App installation tokens, minted per git call by a credential helper. No `gh` login on the host |
+| GitHub auth | your `gh` login and git credentials | GitHub App installation tokens, minted per git call by a credential helper, only for the repos the runner serves and with only the permissions named. No `gh` login on the host |
 | Jobs longer than 1 hour | not affected (they use your login) | handled: the expired job token is never sent, and `gh` falls back to fresh App tokens |
 | Tested | unit tests | unit tests, and a from-scratch install on a clean VM in CI (`runner-from-scratch.yml`) |
 
@@ -32,7 +37,8 @@ On GitHub:
      No webhook is needed.
   2. Repository permissions: **Contents** read and write, **Pull requests** read and write,
      **Issues** read and write, **Metadata** read. Add **Workflows** read and write only if agents
-     may change files under `.github/workflows/`.
+     may change files under `.github/workflows/`. Even then, the host's helper asks for `workflows` only with
+     `AIQ_ALLOW_WORKFLOWS_PERMISSION=1` (section 2).
   3. Install it on every repo agents work on, and on the control repo.
   4. Note the **App ID** and generate a **private key** (a `.pem` file).
 - A **Claude Code OAuth token** for unattended runs: `claude setup-token`, saved to a file.
@@ -72,7 +78,7 @@ Options:
 | `--token-file FILE` or `-` | the registration token from a file or stdin. Without it, the invoking admin's `gh` login is used if there is one. Not needed once the runner is registered |
 | `--app-key`, `--oauth-token-file` | copied in with mode 0600; their values are never printed. Leave them off on a rerun to keep what is installed |
 | `--secrets-env FILE` | more job secrets as `KEY=value` lines (e.g. `XAI_API_KEY` for Grok Build). Copied into the secrets env file |
-| `--serve` | the repos `--check` tests `git ls-remote` on. Default: `--repo` |
+| `--serve` | the repos jobs work on: jobs get App tokens for these only (`AIQ_ALLOWED_REPOS`), and `--check` tests `git ls-remote` on each. Default: `--repo` |
 | `--admin-user` | your login (default: the user running sudo). `--check` proves jobs can't read its home |
 | `--sudoers` | lets `--admin-user` run `sudo systemctl start` / `stop` on this runner's unit without a password, for pause windows. Nothing else |
 | `--path-prepend "DIR:DIR"` | extra directories for the job `PATH` (after the `gh` wrapper, before the system dirs) |
@@ -89,7 +95,24 @@ It ends with `--check` and exits non-zero if anything fails.
   The runner, its work dir and the per-host cache live in that home.
 - **The App credential helper** (`<prefix>/bin/aiq-git-credential-app`). It answers git for
   `https://github.com` with a fresh installation token, scoped to the one repo in the request
-  (`useHttpPath`). It reads the App config from `AIQ_APP_DIR` (`<home>/app`), **never from `$HOME`**:
+  (`useHttpPath`). Its limits:
+  - **Repos:** only those on `AIQ_ALLOWED_REPOS`, which the installer writes into the job env:
+    every `--serve` repo, plus the control repo (`--repo`) **read-only** if it isn't served. The
+    job's target repo (`AIQ_TARGET_REPO`, or `TARGET_REPO` as `agent-job.yml` sets it) is allowed
+    too. Owner-wide or path-less requests (a token for every repo in the installation) are refused
+    unless `AIQ_ALLOW_INSTALLATION_WIDE=1`.
+  - **Permissions:** every request names them. git gets `contents: write, metadata: read`; the `gh`
+    wrapper also gets `pull_requests: write, issues: write`. Override with `AIQ_TOKEN_PERMISSIONS` /
+    `AIQ_GH_TOKEN_PERMISSIONS` (`contents=write,metadata=read` or JSON). `workflows` is refused
+    unless `AIQ_ALLOW_WORKFLOWS_PERMISSION=1`, even when the App has it.
+  - **Over-grants:** the helper checks the permissions and repos GitHub returns. If GitHub grants
+    more than was asked for, it refuses and prints no credential.
+
+  Put any of these opt-ins in the secrets env (`--secrets-env`) so systemd passes them to jobs.
+  They narrow what a token can do. They are not a sandbox: the job runs as the user that owns
+  the App key.
+
+  The helper reads the App config from `AIQ_APP_DIR` (`<home>/app`), **never from `$HOME`**:
   `actions/checkout` runs git with `HOME` set to a temp dir, and with the job token's header cleared
   (next point) the helper is the only credential checkout has.
 - **The long-job fix.** `actions/checkout` saves the job's token as an `http.https://github.com/.extraheader`
@@ -99,7 +122,8 @@ It ends with `--check` and exits non-zero if anything fails.
   never sends the saved token and asks the helper instead.
 - **A `gh` wrapper** first on the job `PATH`. When a job's `GH_TOKEN` is missing or has expired (a
   401), it mints a fresh App token for the repo (`-R`, `GH_REPO`, the job's target repo, or the
-  checkout's origin) and runs the real `gh`. It has a recursion guard: on re-entry it goes straight
+  checkout's origin) through the helper, so the same allowlist and permissions apply. Then it runs
+  the real `gh`. It has a recursion guard: on re-entry it goes straight
   to the real `gh`, and it never runs a copy of itself.
 - **Env files** in `/etc/ai-queue/`: `runner-<name>.env` (the job env, not secret) and
   `runner-<name>.secrets.env` (root, 0600; systemd reads it, the runner user can't).
@@ -120,9 +144,11 @@ Read-only. It checks:
 - the unit runs as the runner user, with `NoNewPrivileges` and `ProtectHome=tmpfs`;
 - the runner user has no login shell, no admin group, no sudoers rule, no `gh` login;
 - file modes: home 0700, App key 0600, secrets env 0600 root;
-- the job env sets `AIQ_APP_DIR` and has the empty extraheader entry after the helper entries;
+- the job env sets `AIQ_APP_DIR` and `AIQ_ALLOWED_REPOS`, and has the empty extraheader entry after
+  the helper entries;
 - **inside the unit's own sandbox and env** (via `systemd-run`): the job can't sudo, can't read the
-  secrets env or the admin's home; `gh` is the wrapper; node and the agent CLIs resolve; and
+  secrets env or the admin's home; `gh` is the wrapper; node and the agent CLIs resolve; the helper
+  refuses a repo not on the allowlist and a token with `workflows`; and
   `git ls-remote` works on each `--serve` repo with a temp `HOME` and a planted stale extraheader,
   just as `actions/checkout` leaves things;
 - if registered, the unit is active.
@@ -176,5 +202,5 @@ if you want it. When no hardened runner is left, `sudo userdel -r <runner-user>`
 `.github/workflows/runner-from-scratch.yml` runs this installer on a clean GitHub-hosted Ubuntu VM
 for every change: a dummy App key, a local stub GitHub (`test/stub-github.mjs`), the install, `--check`,
 a rerun that must report `0 changes` and leave every file untouched, and proof that `--check` fails
-on a job env without the extraheader entry or without `AIQ_APP_DIR`. It uses no secrets and
+on a job env without the extraheader entry, without `AIQ_APP_DIR` or without `AIQ_ALLOWED_REPOS`. It uses no secrets and
 registers no runner. Make its `hardened-install` job a required status check on `main`.

@@ -1,6 +1,6 @@
 // Hardened runner mode (#54): the App credential helper, the job git env the installer writes, and
 // the gh wrapper, against test/stub-github.mjs. The root-only parts (user, unit, --check) run in
-// the from-scratch CI workflow (.github/workflows/runner-from-scratch.yml).
+// the from-scratch CI workflow (runner/ci/runner-from-scratch.yml, to be moved to .github/workflows/).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -75,8 +75,13 @@ after(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+const ALLOW = "acme/widgets";
 const helper = (input, env = {}) =>
-  run(process.execPath, [helperJs, "get"], { env: { ...baseEnv(), AIQ_APP_DIR: appDir, ...env }, input });
+  run(process.execPath, [helperJs, "get"], { env: { ...baseEnv(), AIQ_APP_DIR: appDir, AIQ_ALLOWED_REPOS: ALLOW, ...env }, input });
+const tokenOp = (target, env = {}) =>
+  run(process.execPath, [helperJs, "token", target], { env: { ...baseEnv(), AIQ_APP_DIR: appDir, AIQ_ALLOWED_REPOS: ALLOW, ...env } });
+const getReq = (p) => `protocol=http\nhost=${new URL(base).host}\npath=${p}\n\n`;
+const lastRequest = () => stub.tokenRequests.at(-1);
 
 test("helper: get mints a repo-scoped installation token", async () => {
   const host = new URL(base).host;
@@ -86,13 +91,104 @@ test("helper: get mints a repo-scoped installation token", async () => {
   assert.match(r.stdout, /^username=x-access-token$/m);
   assert.ok(stub.tokens.get(tok)?.live, "a token the stub issued");
   assert.deepEqual(stub.tokens.get(tok).repos, ["widgets"]);
+  assert.deepEqual(lastRequest(), { repositories: ["widgets"], permissions: { contents: "write", metadata: "read" } });
+  assert.deepEqual(stub.tokens.get(tok).permissions, { contents: "write", metadata: "read" });
+});
+
+test("helper: token (the gh wrapper's call) asks for contents, metadata, pull_requests and issues only", async () => {
+  const r = await tokenOp("acme/widgets");
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(lastRequest().permissions, { contents: "write", metadata: "read", pull_requests: "write", issues: "write" });
+  assert.ok(!("workflows" in stub.tokens.get(r.stdout.trim()).permissions));
+});
+
+test("helper: AIQ_TOKEN_PERMISSIONS overrides; workflows needs an explicit opt-in", async () => {
+  let r = await helper(getReq("acme/widgets.git"), { AIQ_TOKEN_PERMISSIONS: "contents=read,metadata=read" });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(lastRequest().permissions, { contents: "read", metadata: "read" });
+  const n = stub.tokenRequests.length;
+  r = await helper(getReq("acme/widgets.git"), { AIQ_TOKEN_PERMISSIONS: '{"contents":"write","workflows":"write"}' });
+  assert.notEqual(r.code, 0);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /workflows permission/);
+  r = await tokenOp("acme/widgets", { AIQ_GH_TOKEN_PERMISSIONS: "workflows=write" });
+  assert.equal(r.stdout, "");
+  assert.equal(stub.tokenRequests.length, n, "nothing was asked of GitHub");
+  r = await helper(getReq("acme/widgets.git"), { AIQ_TOKEN_PERMISSIONS: "contents=write,workflows=write", AIQ_ALLOW_WORKFLOWS_PERMISSION: "1" });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(lastRequest().permissions, { contents: "write", workflows: "write" });
+  r = await helper(getReq("acme/widgets.git"), { AIQ_TOKEN_PERMISSIONS: "contents=sudo" });
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /bad entry/);
+});
+
+test("helper: refuses (prints no credential) when GitHub grants more than was asked for", async () => {
+  const cases = [
+    [{ permissions: { workflows: "write" } }, /workflows=write, which was not asked for/],
+    [{ permissions: { metadata: "write" } }, /metadata=write, more than read/],
+    [{ permissions: { contents: "admin" } }, /contents=admin, more than write/],
+    [{ repositories: ["other"] }, /another repo \(other\)/],
+  ];
+  try {
+    for (const [grant, why] of cases) {
+      await fetch(`${api}/_overgrant`, { method: "POST", body: JSON.stringify(grant) });
+      const r = await helper(getReq("acme/widgets.git"));
+      assert.notEqual(r.code, 0, JSON.stringify(grant));
+      assert.doesNotMatch(r.stdout, /password=/);
+      assert.match(r.stderr, why);
+      assert.ok(!r.stderr.includes("ghs_"), "no token in the message");
+      const t = await tokenOp("acme/widgets");
+      assert.equal(t.stdout, "");
+    }
+  } finally {
+    await fetch(`${api}/_overgrant`, { method: "POST", body: "{}" });
+  }
+  assert.equal((await helper(getReq("acme/widgets.git"))).code, 0);
+});
+
+test("helper: only repos on AIQ_ALLOWED_REPOS (or the job's target repo) get a token", async () => {
+  const n = stub.tokenRequests.length;
+  // acme/other: the App is installed there, but it is not on the allowlist.
+  let r = await helper(getReq("acme/other.git"));
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /acme\/other is not in AIQ_ALLOWED_REPOS/);
+  r = await tokenOp("acme/other");
+  assert.equal(r.stdout, "");
+  // No allowlist at all: nothing.
+  r = await helper(getReq("acme/widgets.git"), { AIQ_ALLOWED_REPOS: "" });
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /AIQ_ALLOWED_REPOS is not set/);
+  // Owner-only and path-less (installation-wide) requests are refused by default.
+  r = await tokenOp("acme");
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /owner-wide token/);
+  r = await helper(`protocol=http\nhost=${new URL(base).host}\n\n`);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /installation-wide tokens are off/);
+  assert.equal(stub.tokenRequests.length, n, "nothing was asked of GitHub");
+
+  // The job's target repo is allowed; matching ignores case.
+  r = await helper(getReq("acme/other.git"), { AIQ_TARGET_REPO: "acme/other" });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(lastRequest().repositories, ["other"]);
+  r = await helper(getReq("acme/widgets.git"), { AIQ_ALLOWED_REPOS: "ACME/Widgets" });
+  assert.equal(r.code, 0, r.stderr);
+  // A ":read" entry caps every permission at read.
+  r = await tokenOp("acme/other", { AIQ_ALLOWED_REPOS: "acme/widgets,acme/other:read" });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(lastRequest().permissions, { contents: "read", metadata: "read", pull_requests: "read", issues: "read" });
+  // Opt-in: an owner-wide token, still with named permissions.
+  r = await tokenOp("acme", { AIQ_ALLOW_INSTALLATION_WIDE: "1" });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(lastRequest().repositories, undefined);
+  assert.ok(lastRequest().permissions.contents);
 });
 
 test("helper: never falls back to $HOME when AIQ_APP_DIR is unset", async () => {
   const home = path.join(tmp, "home");
   fs.mkdirSync(path.join(home, ".config/ai-queue"), { recursive: true });
   fs.cpSync(appDir, path.join(home, ".config/ai-queue/app"), { recursive: true });
-  const env = { ...baseEnv(), HOME: home };
+  const env = { ...baseEnv(), HOME: home, AIQ_ALLOWED_REPOS: ALLOW };
   const r = await run(process.execPath, [helperJs, "get"], { env, input: `protocol=http\nhost=${new URL(base).host}\npath=acme/widgets.git\n\n` });
   assert.notEqual(r.code, 0);
   assert.doesNotMatch(r.stdout, /password=/);
@@ -103,7 +199,7 @@ test("helper: answers only for its host, only for get, and not for repos the App
   const host = new URL(base).host;
   assert.equal((await helper(`protocol=https\nhost=example.com\npath=acme/widgets.git\n\n`)).stdout, "");
   assert.equal((await run(process.execPath, [helperJs, "store"], { env: baseEnv(), input: "password=x\n" })).stdout, "");
-  const r = await helper(`protocol=http\nhost=${host}\npath=acme/nope.git\n\n`);
+  const r = await helper(`protocol=http\nhost=${host}\npath=acme/nope.git\n\n`, { AIQ_ALLOWED_REPOS: "acme/nope" });
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /not installed on acme\/nope/);
 });
@@ -123,6 +219,7 @@ test("helper: a bad key gets no token and prints no key material", async () => {
 /** The job env the installer writes, as an env object (installer --print-env, no root needed). */
 async function jobEnv({ dropExtraheader = false } = {}) {
   const r = await run("bash", [installer, "--user", "aiq-test", "--auth", "app", "--name", "t1", "--print-env",
+    "--repo", "acme/control", "--serve", "acme/widgets",
     "--prefix", prefix, "--home", path.join(tmp, "rhome"), "--git-base", base, "--api-base", api], { env: { PATH: process.env.PATH } });
   assert.equal(r.code, 0, r.stderr);
   const env = {};
@@ -150,6 +247,8 @@ test("--print-env: helper and useHttpPath for the git base, then an empty extrah
   assert.equal(env.GIT_CONFIG_VALUE_3, "");
   assert.equal(env.AIQ_APP_DIR, path.join(tmp, "rhome/app"));
   assert.ok(env.PATH.startsWith(path.join(prefix, "job-bin") + ":"));
+  // Served repos in full; the control repo, not served, read-only.
+  assert.equal(env.AIQ_ALLOWED_REPOS, "acme/widgets,acme/control:read");
 });
 
 /** A repo the way actions/checkout leaves it: a stale job-token extraheader in .git/config. */
@@ -199,11 +298,11 @@ function ghFixture() {
 if [[ -n "\${FAKE_REENTER:-}" && -z "\${FAKE_DEPTH:-}" ]]; then export FAKE_DEPTH=1; exec gh "$@"; fi
 echo "token=\${GH_TOKEN:-none} wrapped=\${AIQ_GH_WRAPPED:-} args=$*"
 `, { mode: 0o755 });
-  return { job, real, env: { ...baseEnv(), PATH: `${job}:${real}:${process.env.PATH}`, AIQ_APP_DIR: appDir, AIQ_CREDENTIAL_HELPER: path.join(prefix, "bin/aiq-git-credential-app") } };
+  return { job, real, env: { ...baseEnv(), PATH: `${job}:${real}:${process.env.PATH}`, AIQ_APP_DIR: appDir, AIQ_ALLOWED_REPOS: ALLOW, AIQ_CREDENTIAL_HELPER: path.join(prefix, "bin/aiq-git-credential-app") } };
 }
 
 async function liveToken() {
-  const r = await run(path.join(prefix, "bin/aiq-git-credential-app"), ["token", "acme/widgets"], { env: { ...baseEnv(), AIQ_APP_DIR: appDir } });
+  const r = await run(path.join(prefix, "bin/aiq-git-credential-app"), ["token", "acme/widgets"], { env: { ...baseEnv(), AIQ_APP_DIR: appDir, AIQ_ALLOWED_REPOS: ALLOW } });
   assert.equal(r.code, 0, r.stderr);
   return r.stdout.trim();
 }
@@ -236,6 +335,14 @@ test("gh wrapper: no token at all mints one for AIQ_TARGET_REPO; no repo leaves 
   const cwd = fs.mkdtempSync(path.join(tmp, "norepo-"));
   const r2 = await run("gh", ["auth", "status"], { env: fx.env, cwd });
   assert.match(r2.stdout, /token=none/);
+});
+
+test("gh wrapper: -R for a repo not on the allowlist gets no minted token", async () => {
+  const fx = ghFixture();
+  const r = await run("gh", ["pr", "list", "-R", "acme/other"], { env: fx.env });
+  assert.match(r.stdout, /token=none/);
+  assert.match(r.stderr, /not in AIQ_ALLOWED_REPOS/);
+  assert.match(r.stderr, /could not mint an App token for acme\/other/);
 });
 
 test("gh wrapper: recursion guard (re-entry goes straight to the real gh; never execs itself)", async () => {

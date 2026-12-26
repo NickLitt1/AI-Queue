@@ -8,7 +8,12 @@
 //   GET  /api/repos/:o/:r/installation        App JWT (RS256, checked against --public-key) -> {id: 1}
 //                                             when DIR/:o/:r.git exists, else 404
 //   GET  /api/users/:o/installation           same, when DIR/:o exists
-//   POST /api/app/installations/1/access_tokens  App JWT -> a fresh token, scoped to body.repositories
+//   POST /api/app/installations/1/access_tokens  App JWT -> a fresh token, scoped to body.repositories,
+//                                             with body.permissions (or every App permission when
+//                                             none are named, as GitHub does). The response lists
+//                                             both, like GitHub's. Each request body is kept.
+//   POST /api/_overgrant                      body {permissions, repositories}: the next grants add
+//                                             these (simulates GitHub granting more than asked); {} clears
 //   GET  /api/rate_limit                      200 for a live token, 401 otherwise
 //   POST /api/_expire                         every token issued so far stops working (tests)
 // Git smart HTTP for DIR/:o/:r.git through `git http-backend`. Needs Basic auth with a live token
@@ -25,8 +30,12 @@ export const STALE = "stale-checkout-token";
 export const STALE_B64 = Buffer.from(`x-access-token:${STALE}`).toString("base64");
 
 export function startStub({ repos, publicKey, appId, port = 0 }) {
-  const tokens = new Map(); // token -> { repos: [names] | null, live: bool }
+  const tokens = new Map(); // token -> { repos: [names] | null, permissions, live: bool }
   const log = [];
+  const tokenRequests = []; // the body of every access_tokens request
+  // What the stub App "has" (granted when a request names no permissions, as GitHub does).
+  const APP_PERMISSIONS = { contents: "write", metadata: "read", pull_requests: "write", issues: "write", workflows: "write", administration: "write" };
+  let extra = {};
 
   const verifyJwt = (auth = "") => {
     const m = /^Bearer (.+)$/.exec(auth);
@@ -63,6 +72,10 @@ export function startStub({ repos, publicKey, appId, port = 0 }) {
       for (const t of tokens.values()) t.live = false;
       return json(res, 200, {});
     }
+    if (req.method === "POST" && p === "/_overgrant") {
+      extra = JSON.parse((await readBody(req)).toString() || "{}");
+      return json(res, 200, {});
+    }
     if (!verifyJwt(req.headers.authorization)) return json(res, 401, { message: "A JSON web token could not be decoded" });
     if (req.method === "GET" && (m = /^\/repos\/([^/]+)\/([^/]+)\/installation$/.exec(p))) {
       const ok = safe(m[1]) && safe(m[2]) && fs.existsSync(path.join(repos, m[1], `${m[2]}.git`));
@@ -74,9 +87,17 @@ export function startStub({ repos, publicKey, appId, port = 0 }) {
     }
     if (req.method === "POST" && p === "/app/installations/1/access_tokens") {
       const body = JSON.parse((await readBody(req)).toString() || "{}");
+      tokenRequests.push(body);
       const token = `ghs_stub${randomBytes(12).toString("hex")}`;
-      tokens.set(token, { repos: Array.isArray(body.repositories) ? body.repositories : null, live: true });
-      return json(res, 201, { token, expires_at: new Date(Date.now() + 3600e3).toISOString() });
+      const permissions = { ...(body.permissions || APP_PERMISSIONS), ...(extra.permissions || {}) };
+      let repos = Array.isArray(body.repositories) ? [...body.repositories] : null;
+      if (repos && extra.repositories) repos = [...repos, ...extra.repositories];
+      tokens.set(token, { repos, permissions, live: true });
+      return json(res, 201, {
+        token, expires_at: new Date(Date.now() + 3600e3).toISOString(), permissions,
+        repository_selection: repos ? "selected" : "all",
+        ...(repos ? { repositories: repos.map((name) => ({ name })) } : {}),
+      });
     }
     return json(res, 404, { message: "Not Found" });
   }
@@ -142,7 +163,7 @@ export function startStub({ repos, publicKey, appId, port = 0 }) {
     h(req, res, url).catch(() => { try { res.writeHead(500); res.end(); } catch { /* sent */ } });
   });
   return new Promise((resolve) => {
-    server.listen(port, "127.0.0.1", () => resolve({ server, port: server.address().port, tokens, log }));
+    server.listen(port, "127.0.0.1", () => resolve({ server, port: server.address().port, tokens, log, tokenRequests }));
   });
 }
 

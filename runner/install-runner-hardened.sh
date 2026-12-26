@@ -18,7 +18,9 @@
 #                  invoking admin's gh login is used if there is one. Not needed once registered.
 #   --admin-user   your own login (default: $SUDO_USER). --check proves jobs can't read its home;
 #                  --sudoers lets it `systemctl start|stop` this runner's unit without a password.
-#   --serve        repos --check runs `git ls-remote` on through the App (default: --repo).
+#   --serve        the repos jobs work on (default: --repo). Jobs get App tokens for these repos
+#                  only (AIQ_ALLOWED_REPOS in the job env, plus the job's target repo); --repo, if
+#                  not served, is allowed read-only. --check runs `git ls-remote` on each.
 #   --no-register  lay everything out but don't download, register or start the runner (CI).
 #   --git-base, --api-base  stand-ins for https://github.com and https://api.github.com (tests).
 set -euo pipefail
@@ -57,7 +59,7 @@ while [[ $# -gt 0 ]]; do
     --no-register) REGISTER=0; shift ;;
     --check) MODE=check; shift ;;
     --print-env) MODE=print-env; shift ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) echo "install-runner: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -99,6 +101,11 @@ check_one() {
     [[ "$(stat -c '%a %U' "$sec")" == "600 root" ]] && ok "secrets env is 0600 root" || bad "secrets env is not 0600 root"
   fi
   if grep -q '^AIQ_APP_DIR=/' "$envf" 2>/dev/null; then ok "job env sets AIQ_APP_DIR"; else bad "job env lacks AIQ_APP_DIR (checkout's temp HOME breaks the helper)"; fi
+  if grep -q '^AIQ_ALLOWED_REPOS=[A-Za-z0-9]' "$envf" 2>/dev/null; then ok "job env sets AIQ_ALLOWED_REPOS ($(sed -n 's/^AIQ_ALLOWED_REPOS=//p' "$envf"))"
+  else bad "job env lacks AIQ_ALLOWED_REPOS (the helper mints no tokens without it)"; fi
+  if grep -Eq '^AIQ_(ALLOW_WORKFLOWS_PERMISSION|ALLOW_INSTALLATION_WIDE)=1' "$envf" "$sec" 2>/dev/null; then
+    echo "  info  job env opts in to workflows or installation-wide tokens"
+  fi
   # The extraheader reset must come after the helper entries in the GIT_CONFIG_* list.
   local helper_i extra_i
   helper_i="$(sed -n 's/^GIT_CONFIG_KEY_\([0-9]*\)=credential\..*\.helper$/\1/p' "$envf" 2>/dev/null | tail -1)"
@@ -133,6 +140,17 @@ fi
 for c in node ${C_AGENT_CLIS//,/ }; do
   p="\$(command -v "\$c" 2>/dev/null)" && ok "\$c resolves on the job PATH (\$p)" || bad "\$c is not on the job PATH"
 done
+if out="\$("\$AIQ_CREDENTIAL_HELPER" token aiq-check/not-on-the-allowlist 2>&1 >/dev/null)"; then
+  bad "the helper minted a token for a repo not on AIQ_ALLOWED_REPOS"
+elif [[ "\$out" == *"not in AIQ_ALLOWED_REPOS"* ]]; then ok "the helper refuses a repo not on AIQ_ALLOWED_REPOS"
+else bad "the helper failed for another reason: \$out"; fi
+first=$(printf %q "${C_SERVE%%,*}")
+if [[ "\${AIQ_ALLOW_WORKFLOWS_PERMISSION:-}" == 1 ]]; then
+  echo "  info  AIQ_ALLOW_WORKFLOWS_PERMISSION=1: tokens may carry workflows"
+elif out="\$(AIQ_GH_TOKEN_PERMISSIONS=workflows=write "\$AIQ_CREDENTIAL_HELPER" token "\$first" 2>&1 >/dev/null)"; then
+  bad "the helper minted a token with the workflows permission"
+elif [[ "\$out" == *"workflows permission"* ]]; then ok "the helper refuses the workflows permission"
+else bad "the helper failed for another reason: \$out"; fi
 stale=$(printf %q "AUTHORIZATION: basic $STALE_B64")
 for repo in ${C_SERVE//,/ }; do
   t="\$(mktemp -d)"
@@ -202,6 +220,14 @@ HELPER="$PREFIX/bin/aiq-git-credential-app"
 GIT_HOST="${GIT_BASE#*://}"
 BASE_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 JOB_PATH="$PREFIX/job-bin${PATH_PREPEND:+:$PATH_PREPEND}:$BASE_PATH"
+[[ -z "$REPO" || "$REPO" =~ $REPO_RE ]] || die "--repo OWNER/REPO"
+SERVE="${SERVE:-$REPO}"
+for r in ${SERVE//,/ }; do [[ "$r" =~ $REPO_RE ]] || die "bad --serve entry $r"; done
+# The repos a job may mint tokens for: every served repo; the control repo read-only if not served.
+ALLOWED="${SERVE//,/ }"
+ALLOWED="${ALLOWED## }"
+if [[ -n "$REPO" && ",${SERVE,,}," != *",${REPO,,},"* ]]; then ALLOWED="${ALLOWED:+$ALLOWED }$REPO:read"; fi
+ALLOWED="${ALLOWED// /,}"
 
 job_env() {
   cat <<EOF
@@ -213,6 +239,9 @@ AIQ_APP_DIR=$APPDIR
 AIQ_GIT_HOST=$GIT_HOST
 AIQ_GITHUB_API=$API_BASE
 AIQ_CREDENTIAL_HELPER=$HELPER
+# The only repos the helper mints tokens for (plus the job's AIQ_TARGET_REPO / TARGET_REPO). Tokens
+# carry only the permissions the helper names (never workflows), and an over-grant is refused.
+AIQ_ALLOWED_REPOS=$ALLOWED
 GIT_TERMINAL_PROMPT=0
 # git: App tokens per call for $GIT_BASE (the empty helper first drops any other helper). The
 # empty extraheader, after the helper entries, stops git sending the job token actions/checkout
@@ -239,8 +268,6 @@ if [[ "$MODE" == print-env ]]; then job_env; exit 0; fi
 [[ -z "$ADMIN" ]] || getent passwd "$ADMIN" >/dev/null || die "--admin-user $ADMIN does not exist"
 [[ "$ADMIN" != "$RUSER" ]] || die "--admin-user must not be the runner user"
 [[ $SUDOERS == 0 || -n "$ADMIN" ]] || die "--sudoers needs --admin-user"
-SERVE="${SERVE:-$REPO}"
-for r in ${SERVE//,/ }; do [[ "$r" =~ $REPO_RE ]] || die "bad --serve entry $r"; done
 for f in "$APP_KEY" "$OAUTH_FILE" "$SECRETS_FILE"; do
   [[ -z "$f" || -f "$f" ]] || die "no such file: $f"
 done
