@@ -118,6 +118,9 @@ if [[ "$CLI" == grok ]]; then
         # Tools an unattended job never uses, as in Claude's lean launch below.
         --disallowed-tools "ask_user_question,send_feedback,scheduler_create,scheduler_delete,scheduler_list,workflow,image_gen,image_edit,image_to_video,reference_to_video")
   [[ "$MODEL" == grok ]] || ARGS+=(--model "$MODEL")
+  # Grok forces colour on in its tool shells, which breaks scripts that parse gh's JSON; this clears it.
+  [[ -z "${BASH_ENV:-}" ]] || export AIQ_PREV_BASH_ENV="$BASH_ENV"
+  export BASH_ENV="$ROOT/bin/grok-bash-env.sh"
   if [[ "${AIQ_MCP:-0}" != 1 ]]; then
     export GROK_CLAUDE_MCPS_ENABLED=0 GROK_CURSOR_MCPS_ENABLED=0
     ARGS+=(--deny 'MCPTool(*)')
