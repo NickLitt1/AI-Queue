@@ -81,8 +81,9 @@ test("a skill job with no note still builds its prompt (it used to exit 2 silent
   assert.doesNotMatch(text, /Note from the requester/);
 });
 
-/** Runs run-agent.sh with fake `claude` and `grok` that record their argv; `out` is what grok prints. */
-function launch(env, out = '{"type":"result","subtype":"success","is_error":false,"result":"RESULT: PASS ok"}', code = 0) {
+/** Runs run-agent.sh with fake `claude` and `grok` that record their argv; `out` is what grok prints
+ * (eof = "EOF" lets the shell expand it, to run something as grok would). */
+function launch(env, out = '{"type":"result","subtype":"success","is_error":false,"result":"RESULT: PASS ok"}', code = 0, eof = "'EOF'") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-launch-"));
   for (const cli of ["claude", "grok"]) {
     fs.writeFileSync(path.join(dir, cli), `#!/bin/sh
@@ -90,7 +91,7 @@ function launch(env, out = '{"type":"result","subtype":"success","is_error":fals
 printf '%s\\n' "$@" > ${dir}/${cli}.argv
 echo "$GROK_CLAUDE_MCPS_ENABLED" > ${dir}/mcps
 cat > ${dir}/${cli}.stdin
-cat <<'EOF'
+cat <<${eof}
 ${out}
 EOF
 exit ${code}
@@ -121,6 +122,24 @@ test("model=grok runs Grok Build unattended, with the prompt as a file, not in a
   assert.equal(read("mcps").trim(), "0");
 });
 
+test("Grok's tool shells don't force colour on, so gh's JSON stays parseable", () => {
+  // What Grok does for each tool command: its own colour variables over the env it was started with.
+  const toolShell = (cmd, env) => {
+    const { r, read } = launch({
+      AIQ_MODEL: "grok", ...env,
+      TOOL_CMD: cmd,
+    }, '$(FORCE_COLOR=1 CLICOLOR=1 CLICOLOR_FORCE=1 bash -c "$TOOL_CMD" > "$(dirname "$AIQ_OUT_DIR")/tool")', 0, "EOF");
+    assert.equal(r.status, 0, r.stderr);
+    return read("tool").trim();
+  };
+  const show = 'echo "[${FORCE_COLOR-}${CLICOLOR_FORCE-}${CLICOLOR-}] [${BASH_ENV-}] [${MARK-}] $(FORCE_COLOR=1 bash -c \'echo "$FORCE_COLOR"\')"';
+  assert.equal(toolShell(show, { BASH_ENV: "" }), "[] [] [] 1");
+  // A BASH_ENV the host already had still runs, and is what nested shells see.
+  const own = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aiq-bashenv-")), "env.sh");
+  fs.writeFileSync(own, "MARK=host\n");
+  assert.equal(toolShell(show, { BASH_ENV: own }), `[] [${own}] [host] 1`);
+});
+
 test("grok-<version> is passed on; AIQ_MCP=1 keeps MCP", () => {
   const { read } = launch({ AIQ_MODEL: "grok-4.7", AIQ_MCP: "1" });
   assert.match(read("grok.argv"), /--model\ngrok-4\.7\n/);
@@ -141,6 +160,6 @@ test("every other model still runs Claude, with the prompt on stdin", () => {
 test("a logged-out Grok fails the job, and finish.mjs says why", () => {
   const { r, dir } = launch({ AIQ_MODEL: "grok" }, '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["Not signed in. To authenticate without a browser, run: grok login --device-code"]}', 1);
   assert.equal(r.status, 1);
-  const f = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "1", "--result", path.join(dir, "out/result.json"), "--model", "grok"], { encoding: "utf8", env: { ...baseEnv, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" } });
+  const f = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "1", "--result", path.join(dir, "out/result.json"), "--agent", "grok"], { encoding: "utf8", env: { ...baseEnv, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" } });
   assert.match(f.stdout, /finish: Failed \(Grok is not logged in/);
 });

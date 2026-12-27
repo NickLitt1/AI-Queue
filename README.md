@@ -1,6 +1,7 @@
 # AI-Queue
 
-A work queue for AI coding agents (Claude Code and Grok Build) built on GitHub itself:
+A work queue for AI coding agents built on GitHub itself. Claude Code and Grok Build are built in; any
+other command-line agent is [one JSON file](docs/agents.md).
 
 - a **GitHub Projects board** for what to run and where each item stands;
 - **self-hosted GitHub Actions runners**, one per agent slot, for claiming and running jobs;
@@ -12,6 +13,11 @@ Status: pilot. See issue #1.
 and transcripts, and your runners live in **your own private control repo**, made with
 `bin/new-control-repo.sh`. See [docs/architecture.md](docs/architecture.md) for why, and
 [docs/pilot.md](docs/pilot.md) for setup details.
+
+**Runners:** the recommended setup is the hardened mode, [docs/runner-setup.md](docs/runner-setup.md):
+one sudo command per host gives a dedicated no-shell, no-sudo runner user with GitHub App tokens
+and no `gh` login on the host, then `--check` proves it. The plain user-service mode is a quick
+start, not hardened: its jobs can read everything your login user can.
 
 ## Layout
 
@@ -28,12 +34,16 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
 | `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
-| `bin/run-agent.sh` | Builds the prompt and runs `claude -p`, or `grok` for `model=grok`, with a lean launch |
-| `bin/format-stream.mjs` | stream-json → readable, redacted log + transcript + result |
+| `agents/*.json`, `lib/agents.mjs`, `bin/agent-spec.mjs` | Agent files: how to run each agent's CLI ([docs/agents.md](docs/agents.md)) |
+| `bin/agent-test.mjs`, `.github/workflows/agent-test.yml` | Checks an agent on its runner before it gets work |
+| `bin/run-agent.sh` | Builds the prompt and runs the job's agent from its agent file |
+| `bin/format-stream.mjs` | The agent's output (event stream or plain text) and stderr → readable, redacted log + transcript + result |
 | `bin/finish.mjs`, `lib/needs-human.mjs` | Decides the board column from the `RESULT:` line (`needs-human=` → Needs human, `gated-until=YYYY-MM-DD` → Time gated, other BLOCKED → Blocked), writes the job summary; a run that ends in Needs human leaves one comment on its issue or PR (job id, RESULT line, run link) |
 | `bin/board.mjs` | Sets a single-select field on a Projects board (and, for Time gated runs, the `Gated until` date). The job's final step leaves a future gate in Time gated |
 | `prompts/preamble.md` | Rules every unattended run gets |
-| `runner/install-runner.sh` | Registers a label-only runner as a systemd user service |
+| `runner/install-runner.sh` | Registers a label-only runner. Quick start: a systemd user service. Hardened (`--user <name> --auth app`, `--check`): see [docs/runner-setup.md](docs/runner-setup.md) |
+| `runner/install-runner-hardened.sh`, `runner/git-credential-app.mjs`, `runner/gh-wrapper.sh` | Hardened mode: installer and `--check`, GitHub App git credential helper, `gh` wrapper |
+| `.github/workflows/runner-from-scratch.yml` (staged at `runner/ci/` until a maintainer moves it), `test/stub-github.mjs` | CI: the hardened install from scratch on a clean VM, against a stub GitHub |
 
 ## Security
 

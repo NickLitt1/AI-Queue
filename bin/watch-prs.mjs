@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { decide, fixPrompt, sameLogin } from "../lib/pr-watch.mjs";
+import { decide, fixPrompt, parseMarkers } from "../lib/pr-watch.mjs";
+import { NAME_RE } from "../lib/agents.mjs";
 import { ghEnv } from "../lib/gh-run.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -81,13 +82,15 @@ for (const repo of repos) {
     console.log(`watch-prs: ${repo}#${pr.number}: ${d.action} (${d.reason})`);
     if (d.action === "skip" || dryRun) continue;
 
-    const origin = (() => {
-      const m = (pr.comments ?? [])
-        .filter((c) => sameLogin(c.author?.login, login))
-        .map((c) => String(c.body).match(/<!--\s*aiq:origin\b[^>]*issue=(\d+)[^>]*model=([A-Za-z0-9._-]+)/))
-        .find(Boolean);
-      return m ? { issue: m[1], model: m[2] === "default" ? defaultModel : m[2] } : { issue: "", model: defaultModel };
-    })();
+    // The run that opened the PR: its fix rounds use the same agent and model.
+    const o = parseMarkers(pr.comments, login).origin ?? {};
+    const named = o.model && o.model !== "default" ? o.model : "";
+    const origin = {
+      issue: /^\d+$/.test(o.issue ?? "") ? o.issue : "",
+      agent: NAME_RE.test(o.agent ?? "") ? o.agent : "",
+      // --model is a Claude default, so it doesn't apply to an agent the marker names.
+      model: named || (o.agent ? "" : defaultModel),
+    };
 
     try {
       if (d.action === "fix") {
@@ -95,7 +98,9 @@ for (const repo of repos) {
         gh([
           "workflow", "run", workflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `pr=${pr.number}`, "-f", `issue=${origin.issue}`,
-          "-f", `model=${origin.model}`, "-f", `prompt=${prompt}`,
+          "-f", `model=${origin.model}`,
+          // Only when named: a control repo from before the agent input refuses the dispatch otherwise.
+          ...(origin.agent ? ["-f", `agent=${origin.agent}`] : []), "-f", `prompt=${prompt}`,
         ]);
         const what = d.kind === "ci"
           ? `CI failed on \`${pr.headRefOid.slice(0, 8)}\` (${d.failed.map((f) => f.name).join(", ")})`

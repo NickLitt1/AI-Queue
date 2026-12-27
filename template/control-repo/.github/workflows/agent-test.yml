@@ -1,0 +1,33 @@
+# Checks one agent on its runner: login, RESULT line, tool shell, secret redaction. Run it after you
+# add agents/<name>.json or update that agent's CLI.
+#
+#   gh workflow run agent-test.yml -f agent=codex
+name: agent-test
+run-name: "test ${{ inputs.agent }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: "claude, grok, or one of this repo's agents/<name>.json"
+        required: true
+        type: string
+      model:
+        description: "Model (empty = the agent's default)"
+        required: false
+        type: string
+      runner_labels:
+        description: "JSON list of runner labels (empty = [\"<agent>-agent\"])"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: NickLitt1/AI-Queue/.github/workflows/agent-test.yml@main
+    with:
+      agent: ${{ inputs.agent }}
+      model: ${{ inputs.model }}
+      runner_labels: ${{ inputs.runner_labels || format('["{0}-agent"]', inputs.agent) }}

@@ -1,4 +1,5 @@
-# Reusable workflow: run one Claude Code or Grok Build job on a self-hosted agent runner, keep the full transcript
+# Reusable workflow: run one AI agent job (Claude Code, Grok Build, or any CLI with an agent
+# file, docs/agents.md) on a self-hosted runner, keep the full transcript
 # in run history, and move the item on a Projects board.
 #
 # Call it from a PRIVATE repo (job logs and artifacts can contain code and secrets): either the
@@ -53,10 +54,14 @@ on:
         description: "Caller's id for this job (letters, digits, . _ -). Shown in the run and its summary; producers use it to find the run."
         type: string
         default: ""
-      model:
-        description: 'Claude model alias or id, or "grok" / "grok-<version>" to run Grok Build. For Grok, also point runner_labels at runners whose host has the grok CLI logged in.'
+      agent:
+        description: "Agent to run: claude, grok, or the name of a file in the calling repo's agents/ folder (agents/<name>.json, docs/agents.md). Point runner_labels at runners whose host has that CLI. Empty = the agent the model belongs to, else claude."
         type: string
-        default: sonnet
+        default: ""
+      model:
+        description: "Model name the agent's CLI knows. Empty = the agent's default (claude: sonnet)."
+        type: string
+        default: ""
       ready_labels:
         description: 'JSON runner labels for the tiny "Board: Ready" job that runs as soon as the run is queued, so work waiting for a slot (pace, busy runners) shows in Ready. Use an always-on light runner, e.g. ["aiq-control"]. Empty = skip it.'
         type: string
@@ -206,6 +211,9 @@ jobs:
       ISSUE: ${{ inputs.issue }}
       PR: ${{ inputs.pr }}
       AIQ_JOB_ID: ${{ inputs.job_id }}
+      AIQ_AGENT: ${{ inputs.agent }}
+      AIQ_MODEL: ${{ inputs.model }}
+      AIQ_AGENTS_DIR: ${{ inputs.agent != '' && format('{0}/control/agents', github.workspace) || '' }}
       BOARD_OWNER: ${{ inputs.project_owner }}
       BOARD_NUMBER: ${{ inputs.project_number }}
       BOARD_FIELD: ${{ inputs.project_field }}
@@ -276,6 +284,19 @@ jobs:
           path: aiq
           persist-credentials: false
 
+      # The calling repo's own agent files, at the commit it was started from. Never the target repo's:
+      # an agent file is a command this host runs, and agents write to the target repo.
+      - name: Fetch agent files
+        if: inputs.agent != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          token: ${{ github.token }}
+          path: control
+          sparse-checkout: agents
+          persist-credentials: false
+
       # auth=host: a control repo working on another repo with the runner host's own git credentials.
       - name: Clone the target repo (host credentials)
         if: steps.target.outputs.auth == 'host'
@@ -296,6 +317,11 @@ jobs:
           elif [[ -n "$PR" ]]; then echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"; fi
           [[ -z "$PR" ]] || echo "pr_url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"
           [[ -z "$ISSUE" ]] || echo "issue_url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+
+      # Stops here, before any setup work, when the agent or model is no good.
+      - name: Resolve agent
+        id: spec
+        run: node "$AIQ_HOME/bin/agent-spec.mjs" --resolve
 
       - name: "Board: Running"
         if: inputs.project_owner != '' && steps.item.outputs.url != ''
@@ -344,7 +370,6 @@ jobs:
           AIQ_PR_URL: ${{ steps.item.outputs.pr_url }}
           AIQ_SKILL: ${{ inputs.skill }}
           AIQ_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          AIQ_MODEL: ${{ inputs.model }}
           AIQ_EXTRA_PREAMBLE: ${{ inputs.extra_preamble }}
           AIQ_MCP: ${{ inputs.mcp && '1' || '0' }}
           AIQ_SKILLS: ${{ inputs.skills && '1' || '0' }}
@@ -362,7 +387,8 @@ jobs:
         env:
           OUTCOME: ${{ steps.agent.outcome }}
           EXPLAIN: ${{ inputs.explain_needs_human }}
-          MODEL: ${{ inputs.model }}
+          AGENT: ${{ steps.spec.outputs.agent }}
+          SETUP_ERROR: ${{ steps.spec.outputs.error || steps.agent.outputs.error }}
           # Same identity as Track PR: the App token with auth=app, else the host's gh login.
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
@@ -374,7 +400,8 @@ jobs:
             nh_args=(--repo "$TARGET_REPO" --issue "$ISSUE" --pr "$PR" --job-id "$AIQ_JOB_ID"
               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           fi
-          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" --model "$MODEL" "${nh_args[@]}"
+          node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" \
+            --agent "$AGENT" --stderr "$AIQ_OUT_DIR/stderr.log" --setup-error "$SETUP_ERROR" "${nh_args[@]}"
 
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.
@@ -385,11 +412,13 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           # An installation token can't call GET /user, so name the bot whose markers count.
           AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
+          # As the caller gave them: fix rounds send the same inputs back.
+          AGENT: ${{ inputs.agent }}
           MODEL: ${{ inputs.model }}
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           [[ -n "$AIQ_LOGIN" ]] || unset AIQ_LOGIN
-          node "$AIQ_HOME/bin/track-pr.mjs" --repo "$TARGET_REPO" --result "$AIQ_OUT_DIR/result.json" --issue "$ISSUE" --model "$MODEL"
+          node "$AIQ_HOME/bin/track-pr.mjs" --repo "$TARGET_REPO" --result "$AIQ_OUT_DIR/result.json" --issue "$ISSUE" --agent "$AGENT" --model "$MODEL"
 
       # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
       - name: Repo finish hook
@@ -402,7 +431,8 @@ jobs:
           AIQ_REASON: ${{ steps.finish.outputs.reason }}
           AIQ_SESSION_ID: ${{ steps.finish.outputs.session_id }}
           AIQ_SKILL: ${{ inputs.skill }}
-          AIQ_MODEL: ${{ inputs.model }}
+          AIQ_AGENT: ${{ steps.spec.outputs.agent }}
+          AIQ_MODEL: ${{ inputs.model || steps.spec.outputs.model }}
           AIQ_ISSUE: ${{ inputs.issue }}
           AIQ_PR: ${{ inputs.pr }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -427,6 +457,7 @@ jobs:
           path: |
             ${{ runner.temp }}/aiq-out/transcript.jsonl
             ${{ runner.temp }}/aiq-out/result.json
+            ${{ runner.temp }}/aiq-out/stderr.log
             ${{ runner.temp }}/aiq-out/prompt.md
           if-no-files-found: warn
           retention-days: ${{ inputs.artifact_retention_days }}

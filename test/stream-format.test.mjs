@@ -176,7 +176,7 @@ test("Grok: a token in a command's byte-array output is redacted from the log, t
   ];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-grokfmt-"));
   const jsonl = path.join(dir, "t.jsonl");
-  const r = spawnSync("node", [path.join(root, "bin/format-stream.mjs"), "--cli", "grok", "--jsonl", jsonl], { input: lines.join("\n") + "\n", encoding: "utf8" });
+  const r = spawnSync("node", [path.join(root, "bin/format-stream.mjs"), "--format", "grok-json", "--jsonl", jsonl], { input: lines.join("\n") + "\n", encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const saved = fs.readFileSync(jsonl, "utf8");
   for (const text of [r.stdout, saved]) {
@@ -237,4 +237,11 @@ test("parseHumanCategories / isHumanCategory", () => {
   assert.equal(parseHumanCategories(""), null);
   assert.ok(isHumanCategory("go", null));
   assert.ok(!isHumanCategory("go", ["secret"]));
+});
+
+test("redact: a colour code right before a token doesn't hide it", () => {
+  const t = "ghp_" + "a1B2".repeat(9);
+  assert.equal(redact(`\x1b[32m${t}\x1b[0m`), "[REDACTED:github-token]");
+  assert.equal(redact(`\x1b]8;;x\x07${t}`), "[REDACTED:github-token]");
+  assert.equal(redact("\x1b[1mbold\x1b[0m"), "bold");
 });

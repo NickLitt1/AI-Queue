@@ -3,14 +3,15 @@
 #
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123
 #   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
-#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f model=grok     # Grok Build
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=grok     # Grok Build
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=codex    # your agents/codex.json
 #   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
 #   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f runner_labels='["claude-agent","big-host"]'
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
 # reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_GROK_RUNNER_LABELS (JSON,
-# for model=grok, default ["grok-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
+# for Grok, default ["grok-agent"]; any other agent runs on ["<agent>-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
@@ -47,12 +48,14 @@ on:
         description: "Task (empty = work the issue/PR; with skill, an extra note)"
         required: false
         type: string
-      model:
-        description: "Claude model, or grok (Grok Build, on AIQ_GROK_RUNNER_LABELS runners)"
+      agent:
+        description: "claude (default), grok, or one of this repo's agents/<name>.json"
         required: false
-        type: choice
-        options: [sonnet, opus, haiku, grok]
-        default: sonnet
+        type: string
+      model:
+        description: "Model for that agent (empty = its default; Claude: sonnet, opus, haiku)"
+        required: false
+        type: string
       ref:
         description: "Start from this branch/tag/SHA (empty = default branch)"
         required: false
@@ -76,11 +79,16 @@ jobs:
       skill: ${{ inputs.skill }}
       job_id: ${{ inputs.job_id }}
       prompt: ${{ inputs.prompt }}
+      agent: ${{ inputs.agent }}
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default
-      # for the model.
-      runner_labels: ${{ inputs.runner_labels || inputs.model == 'grok' && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]') || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+      # for the agent: <agent>-agent.
+      runner_labels: >-
+        ${{ inputs.runner_labels
+        || (inputs.agent == 'grok' || !inputs.agent && startsWith(inputs.model, 'grok')) && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]')
+        || inputs.agent && inputs.agent != 'claude' && format('["{0}-agent"]', inputs.agent)
+        || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.

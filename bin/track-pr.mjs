@@ -2,13 +2,15 @@
 // After an agent run: if the agent's final text links a PR in the target repo, mark that PR as
 // agent-managed so the watcher (bin/watch-prs.mjs) wakes an agent when its CI fails:
 //   - add the `ai-queue` label (created in the repo if missing);
-//   - post one origin marker comment: <!-- aiq:origin issue=<n> model=<m> --> (once per PR).
+//   - post one origin marker comment: <!-- aiq:origin issue=<n> agent=<a> model=<m> -->
+//     (once per PR; agent only when the job named one).
 // Removing the label stops the watcher for that PR.
 //
-//   track-pr.mjs --repo owner/name --result result.json [--issue N] [--model M] [--label ai-queue]
+//   track-pr.mjs --repo owner/name --result result.json [--issue N] [--agent A] [--model M] [--label ai-queue]
 //
 // Uses gh (GH_TOKEN if set, else the host login). Exit 0 even when there's nothing to track.
 import fs from "node:fs";
+import { MODEL_RE, NAME_RE } from "../lib/agents.mjs";
 import { findPrUrl, parseMarkers } from "../lib/pr-watch.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
@@ -18,6 +20,7 @@ function arg(name) {
 }
 const repo = arg("--repo");
 const issue = arg("--issue") ?? "";
+const agent = arg("--agent") ?? "";
 const model = arg("--model") ?? "";
 const label = arg("--label") ?? "ai-queue";
 
@@ -57,8 +60,9 @@ try {
   }
   if (!parseMarkers(view.comments, login).origin) {
     const safeIssue = /^\d+$/.test(issue) ? issue : "";
-    const safeModel = /^[A-Za-z0-9._-]+$/.test(model) ? model : "";
-    const body = `Opened by an AI-Queue agent. If CI fails, a fix round starts automatically (remove the \`${label}\` label to stop that).\n\n<!-- aiq:origin issue=${safeIssue || "none"} model=${safeModel || "default"} -->`;
+    const safeModel = MODEL_RE.test(model) ? model : "";
+    const safeAgent = NAME_RE.test(agent) ? ` agent=${agent}` : "";
+    const body = `Opened by an AI-Queue agent. If CI fails, a fix round starts automatically (remove the \`${label}\` label to stop that).\n\n<!-- aiq:origin issue=${safeIssue || "none"}${safeAgent} model=${safeModel || "default"} -->`;
     gh(["pr", "comment", pr.url, "--body", body]);
     console.log(`track-pr: origin marker posted on ${pr.url}`);
   }

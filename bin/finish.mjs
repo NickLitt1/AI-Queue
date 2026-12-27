@@ -2,7 +2,8 @@
 // Reads the agent's exit code and result.json, decides the board column, writes the job summary
 // and step outputs.
 //
-//   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>] [--model <the run's model>]
+//   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>] [--agent <name>] [--stderr <stderr.log>]
+//              [--setup-error <why the agent never started>]
 //              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
 // With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
@@ -17,9 +18,10 @@
 // A gated-until date must be after today in $AIQ_TZ (default UTC).
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
+import { loadAgent } from "../lib/agents.mjs";
 import { knownFailure } from "../lib/failure.mjs";
 import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
-import { decideStatus, fmtDuration, parseHumanCategories, today } from "../lib/stream-format.mjs";
+import { applyExit, decideStatus, fmtDuration, parseHumanCategories, today } from "../lib/stream-format.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
@@ -36,12 +38,27 @@ try {
   /* no result: the agent died, timed out or was cancelled */
 }
 
+let stderrTail = "";
+try {
+  stderrTail = fs.readFileSync(arg("--stderr"), "utf8").trim().split("\n").slice(-20).join("\n");
+} catch {
+  /* none kept */
+}
+resultEvent = applyExit(resultEvent, agentExit, stderrTail);
+let def = null;
+try {
+  def = loadAgent(arg("--agent") || "claude", process.env.AIQ_AGENTS_DIR || undefined);
+} catch {
+  /* a bad agent file already failed the run; --setup-error says so */
+}
+
 let decision = decideStatus({ agentExit, resultEvent, today: today(Date.now(), process.env.AIQ_TZ),
   humanCategories: parseHumanCategories(process.env.AIQ_HUMAN_CATEGORIES) });
 if (outcome === "cancelled") decision = { status: "Failed", why: "run cancelled" };
 // A failure with a known cause (no login, usage limit) says so instead of "no result event".
-const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result), model: arg("--model") });
+const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result), def });
 if (known) decision = { status: "Failed", why: known };
+if (arg("--setup-error")) decision = { status: "Failed", why: arg("--setup-error") };
 
 const r = decision.result;
 const outputs = {
@@ -60,6 +77,7 @@ if (process.env.GITHUB_OUTPUT) {
 
 const rows = [
   ["Board", decision.status],
+  ["Agent", def?.label ?? "—"],
   ["Why", decision.why],
   ...(outputs.gated_until ? [["Gated until", outputs.gated_until]] : []),
   ["Result", r?.line ?? "—"],
@@ -76,7 +94,7 @@ if (resultEvent?.result) {
   const last = String(resultEvent.result).slice(-6000);
   md += `\n### Final message\n\n\`\`\`\`text\n${last.replace(/````/g, "``​``")}\n\`\`\`\`\n`;
 }
-md += `\nFull transcript: the \`transcript\` artifact of this run (redacted stream-json).\n`;
+md += `\nFull transcript: the \`transcript\` artifact of this run (redacted).\n`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 console.log(`finish: ${decision.status} (${decision.why})`);
 

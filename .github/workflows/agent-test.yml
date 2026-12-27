@@ -1,0 +1,49 @@
+# Reusable workflow: checks one agent on a real runner before you give it work (bin/agent-test.mjs):
+# its file, login, prompt, RESULT line, tool shell and redaction. Uses a throwaway repo and touches no
+# real one. Call it from the private control repo that has the agent file.
+name: agent-test
+
+on:
+  workflow_call:
+    inputs:
+      agent:
+        description: "claude, grok, or the name of a file in the calling repo's agents/ folder"
+        type: string
+        required: true
+      model:
+        type: string
+        default: ""
+      runner_labels:
+        description: "JSON array of runner labels"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: "test ${{ inputs.agent }}"
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 15
+    steps:
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ job.workflow_sha || 'main' }}
+          path: aiq
+          persist-credentials: false
+      - name: Fetch agent files
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: control
+          sparse-checkout: agents
+          persist-credentials: false
+      - name: Test the agent
+        env:
+          AGENT: ${{ inputs.agent }}
+          MODEL: ${{ inputs.model }}
+        run: node aiq/bin/agent-test.mjs "$AGENT" --model "$MODEL" --agents-dir "$GITHUB_WORKSPACE/control/agents"

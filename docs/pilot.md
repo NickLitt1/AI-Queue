@@ -55,10 +55,13 @@ bin/setup-board.mjs --owner <owner> --number <n>                                
 ```
 
 It adds a single-select field `Agent` with `Ready, Running, In review, Needs human, Time gated, Done,
-Failed, Blocked`, and a Date field `Gated until`. An existing `Agent` field that lacks columns is reported but
-not rewritten, since an API edit would clear every item's value: add the missing column in the
-project's field settings. (A board made before `Blocked` existed: re-run `setup-board.mjs --number <n>`,
-which reports `lacks: Blocked`, then add a `Blocked` option to `Agent` by hand. Until then a Blocked
+Failed, Blocked`, and a Date field `Gated until`. An existing `Agent` field that lacks columns gets
+them appended at the end: setup-board reads the options and sends every existing one back unchanged,
+in order and with its id, then adds the missing ones. Options keep their values when they are sent back
+with their ids; existing options are never renamed, recolored, reordered or removed. As a check, it
+snapshots every item's `Agent` value first and compares afterwards; if any changed, it restores them by
+option name and exits non-zero with the list. `--dry-run` prints what it would add and changes nothing.
+(A board made before `Blocked` existed: re-run `setup-board.mjs --number <n>`. Until then a Blocked
 run lands in Needs human, and a Time gated one whose date can't be written in Blocked or Needs human.) It also adds a Board view with columns by `Agent` ("Agent board"), since the project's
 default view uses `Status`. The API can create views but not edit or delete them.
 
@@ -75,6 +78,9 @@ What still needs a `gh` login on the runner host is listed in
 runner governor makes no GitHub call; the `watch` job applies its runner labels and board header.
 
 ### 2. Runner
+
+Recommended: the hardened mode in [runner-setup.md](runner-setup.md) (a dedicated runner user,
+GitHub App tokens, no `gh` login on the host). The quick start below runs jobs as your own user.
 
 On the host that will run agents, logged in as the user whose Claude Code login and git credentials
 the agent should use:
