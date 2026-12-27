@@ -93,15 +93,23 @@ test("unset owner_app_owner: exactly today's behaviour", () => {
   assert.equal(r.outputs.app, "default");
 });
 
-test("the App token step picks the secrets by the target step's app output", () => {
-  const s = step("App token");
-  assert.match(s, /app-id: \$\{\{ steps\.target\.outputs\.app == 'owner' && secrets\.owner_app_id \|\| secrets\.app_id \}\}/);
-  assert.match(s, /private-key: \$\{\{ steps\.target\.outputs\.app == 'owner' && secrets\.owner_app_private_key \|\| secrets\.app_private_key \}\}/);
-  // Only HAS_OWNER_APP (a boolean) and the App token step read the second App's secrets.
-  const uses = wf.split("\n").filter((l) => l.includes("secrets.owner_app")).map((l) => l.trim());
-  assert.deepEqual(uses, [
-    "HAS_OWNER_APP: ${{ secrets.owner_app_id != '' && secrets.owner_app_private_key != '' }}",
-    "app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}",
-    "private-key: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}",
-  ]);
+test("every step that mints an App token picks the secrets by the target step's app output", () => {
+  const id = "${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}";
+  const key = "${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}";
+  const mints = steps.filter((s) => s.includes("uses: actions/create-github-app-token@"));
+  assert.equal(mints.length, 3); // the job's, the reviewer's read-only one, the late one for a fix round's stop
+  for (const s of mints) {
+    assert.ok(s.includes(`app-id: ${id}\n`), s);
+    assert.ok(s.includes(`private-key: ${key}\n`), s);
+  }
+  // Only HAS_OWNER_APP (a boolean) and those steps read the second App's secrets.
+  assert.equal(wf.split("\n").filter((l) => l.includes("secrets.owner_app")).length, 1 + 2 * mints.length);
+  assert.match(wf, /HAS_OWNER_APP: \$\{\{ secrets\.owner_app_id != '' && secrets\.owner_app_private_key != '' \}\}/);
+});
+
+test("both job templates pass the second App on", () => {
+  for (const f of ["agent.yml", "review.yml"]) {
+    const t = readFileSync(new URL(`../template/control-repo/.github/workflows/${f}`, import.meta.url), "utf8");
+    for (const l of ["owner_app_owner: ${{ vars.AIQ_OWNER_APP_OWNER }}", "owner_app_id: ${{ secrets.AIQ_OWNER_APP_ID }}", "owner_app_private_key: ${{ secrets.AIQ_OWNER_APP_PRIVATE_KEY }}"]) assert.ok(t.includes(l), `${f}: ${l}`);
+  }
 });

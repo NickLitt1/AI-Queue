@@ -303,8 +303,8 @@ jobs:
         if: steps.target.outputs.auth == 'app' && inputs.review_sha != ''
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ secrets.app_id }}
-          private-key: ${{ secrets.app_private_key }}
+          app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
+          private-key: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
           permission-contents: read
@@ -484,8 +484,8 @@ jobs:
         if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status) && steps.target.outputs.auth == 'app'
         uses: actions/create-github-app-token@v1
         with:
-          app-id: ${{ secrets.app_id }}
-          private-key: ${{ secrets.app_private_key }}
+          app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
+          private-key: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
       - name: Leave the PR to a human

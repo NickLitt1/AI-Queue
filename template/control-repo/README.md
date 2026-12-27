@@ -37,7 +37,7 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_OWNER_APP_OWNER` | A login whose repos get their token from the second App (`AIQ_OWNER_APP_ID`); empty = one App for every repo (#59) |
 | `AIQ_MAX_FIX_ROUNDS` | Fix rounds per PR before it's handed to a human (default 3) |
 | `AIQ_REVIEW_REPOS` | Repos whose PRs are reviewed until clear (see Reviews). Empty = off |
-| `AIQ_BOT_LOGIN` | Your GitHub App's login, e.g. `my-app[bot]`. Needed for reviews when `AIQ_APP_ID` is set, so the watcher trusts what jobs post |
+| `AIQ_BOT_LOGIN` | Your GitHub App's login, e.g. `my-app[bot]`. Needed for reviews when `AIQ_APP_ID` is set, so the watcher trusts what jobs post. With a second App, both logins, comma-separated |
 | `AIQ_REVIEW_AGENT`, `AIQ_REVIEW_MODEL` | Who reviews (default: Claude, its default model) |
 | `AIQ_REVIEW_RUNNER_LABELS` | JSON runner labels for reviews, e.g. `["review-agent"]` (default: that agent's runners) |
 | `AIQ_MAX_REVIEW_ROUNDS` | Review rounds per PR before it's handed to a human (default 7) |
