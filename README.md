@@ -19,6 +19,21 @@ one sudo command per host gives a dedicated no-shell, no-sudo runner user with G
 and no `gh` login on the host, then `--check` proves it. The plain user-service mode is a quick
 start, not hardened: its jobs can read everything your login user can.
 
+## Set it up with your AI
+
+Paste this into an AI coding agent (such as Claude Code) running on the Linux machine that will do the work:
+
+```text
+Set up AI-Queue for my repo OWNER/REPO.
+
+Clone https://github.com/NickLitt1/AI-Queue, read docs/setup-with-ai.md in it, and follow that guide
+step by step. Ask me the questions it lists before you change anything, show me each command that
+creates or installs something and wait for my OK, and never ask me to paste a token or key into this
+chat. Finish by running the checks at the end and telling me what works and what doesn't.
+```
+
+To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-with-ai.md).
+
 ## Layout
 
 | Path | What |
