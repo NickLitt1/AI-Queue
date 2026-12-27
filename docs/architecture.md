@@ -47,6 +47,12 @@ commits and PR land in the public repo, as with any contributor.
      to the target repo is used for checkout, git push and `gh`, so the agent acts as your App. This
      is the recommended setup once more than one person or machine is involved. `finish.mjs` and
      `track-pr.mjs` use the same token, with `AIQ_LOGIN` set to the App's `<slug>[bot]` login.
+   - **Repos under two owners** (#59): an App owned by an organization can only be installed on
+     that org's repos, so repos under a personal account need a second App. Set variable
+     `AIQ_OWNER_APP_OWNER` to that account's login and secrets `AIQ_OWNER_APP_ID` /
+     `AIQ_OWNER_APP_PRIVATE_KEY` to its App. A target under that owner (case-insensitive) gets its
+     token from the second App; every other target uses `AIQ_APP_ID` as before. The variable set
+     with a secret missing fails the run, never falls back. Put the repo in `AIQ_ALLOWED_REPOS` too.
    - Board steps (Ready, Running, final column, and the sweep in `watch.yml`) get secret
      `board_token` (`AIQ_BOARD_TOKEN`, a classic PAT: `project`, plus `repo`, `read:org` and `read:discussion` for private-repo items) as `GH_TOKEN` when
      it is set; no other step does. Unset, they use the host's `gh` login as before.

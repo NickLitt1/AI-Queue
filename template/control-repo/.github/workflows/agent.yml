@@ -15,7 +15,9 @@
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
-# the runner host's login. Optional secret AIQ_BOARD_TOKEN (a classic PAT with `project`, plus `repo`,
+# the runner host's login. Optional variable AIQ_OWNER_APP_OWNER + secrets AIQ_OWNER_APP_ID /
+# AIQ_OWNER_APP_PRIVATE_KEY: a second App for repos under that owner (docs/architecture.md, #59).
+# Optional secret AIQ_BOARD_TOKEN (a classic PAT with `project`, plus `repo`,
 # `read:org` and `read:discussion` for private repos): the board steps use it instead of the runner
 # host's gh login.
 name: agent
@@ -94,7 +96,10 @@ jobs:
       # AIQ_PROJECTS ({"owner/repo": N}) gives a repo its own board; others use AIQ_PROJECT_NUMBER.
       project_number: ${{ fromJSON(vars.AIQ_PROJECTS || '{}')[inputs.repo] || vars.AIQ_PROJECT_NUMBER }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
+      owner_app_owner: ${{ vars.AIQ_OWNER_APP_OWNER }}
     secrets:
       app_id: ${{ secrets.AIQ_APP_ID }}
       app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}
+      owner_app_id: ${{ secrets.AIQ_OWNER_APP_ID }}
+      owner_app_private_key: ${{ secrets.AIQ_OWNER_APP_PRIVATE_KEY }}
       board_token: ${{ secrets.AIQ_BOARD_TOKEN }}

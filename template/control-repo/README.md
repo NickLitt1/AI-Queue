@@ -34,11 +34,13 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
 | `AIQ_WATCH_REPOS` | Repos the CI-wake watcher covers (default `AIQ_ALLOWED_REPOS`); leave out a repo with its own fix-round dispatcher |
 | `AIQ_CONTROL_LABELS` | JSON runner labels for the watcher (default `["aiq-control"]`) |
+| `AIQ_OWNER_APP_OWNER` | A login whose repos get their token from the second App (`AIQ_OWNER_APP_ID`); empty = one App for every repo (#59) |
 | `AIQ_MAX_FIX_ROUNDS` | Fix rounds per PR before it's handed to a human (default 3) |
 
 | Secret | Meaning |
 |---|---|
 | `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
+| `AIQ_OWNER_APP_ID`, `AIQ_OWNER_APP_PRIVATE_KEY` | Optional second GitHub App, for repos under the login in variable `AIQ_OWNER_APP_OWNER` (an org's App can't be installed on another owner's repos). Both are required once that variable is set. |
 | `AIQ_BOARD_TOKEN` | Optional classic PAT for the Projects board (an App token can't reach a user-owned project): `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues. Only the board steps and the `watch` job (PR watcher and board sweep, AI-Queue code only) get it; with `repo` the watcher needs no host login. Without it, they use the runner host's `gh` login. |
 
 With all three secrets set, no step in `agent.yml` or `watch.yml` needs a `gh` login on the runner

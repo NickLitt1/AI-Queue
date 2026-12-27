@@ -10,6 +10,11 @@
 #   app_id, app_private_key  GitHub App. Checkout, the agent, Result (finish.mjs), Track PR and the
 #                            repo finish hook use a 1-hour installation token scoped to the target
 #                            repo; AIQ_LOGIN is the App's bot login.
+#   owner_app_id, owner_app_private_key
+#                            A second App for repos under another owner (an org's App can't be
+#                            installed on a personal account's repos). Used instead of app_id when
+#                            the target's owner equals the owner_app_owner input; both must be set
+#                            whenever owner_app_owner is (#59).
 #   board_token              A classic PAT for the user-owned Projects board: `project`, plus `repo`,
 #                            `read:org` and `read:discussion` when it holds private-repo issues
 #                            (App tokens can't reach one). Only the three board steps (Ready, Running,
@@ -129,11 +134,20 @@ on:
         description: "Cache entries and agent session files unused this many days are pruned."
         type: number
         default: 14
+      owner_app_owner:
+        description: "A login (user or org). Targets under it mint their token from owner_app_id / owner_app_private_key instead of app_id (case-insensitive match). Empty = one App for every target."
+        type: string
+        default: ""
     secrets:
       app_id:
         description: "Optional GitHub App id. With app_private_key, the agent gets a 1-hour token scoped to the target repo and pushes as the App (its PRs trigger CI). Without, it uses the runner host's credentials."
         required: false
       app_private_key:
+        required: false
+      owner_app_id:
+        description: "Optional second GitHub App id, for targets owned by owner_app_owner. Required with owner_app_private_key when owner_app_owner is set."
+        required: false
+      owner_app_private_key:
         required: false
       board_token:
         description: "Optional token with the `project` scope for the Projects board (a classic PAT with `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues). Given as GH_TOKEN to the board steps only. Without it they use the host's gh login (or gh_command)."
@@ -223,6 +237,8 @@ jobs:
       AIQ_TZ: ${{ vars.AIQ_TZ || 'UTC' }}
       TARGET_REPO: ${{ inputs.repo || github.repository }}
       HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
+      HAS_OWNER_APP: ${{ secrets.owner_app_id != '' && secrets.owner_app_private_key != '' }}
+      OWNER_APP_OWNER: ${{ inputs.owner_app_owner }}
     steps:
       - name: Resolve target
         id: target
@@ -242,15 +258,25 @@ jobs:
             done
             [[ $ok == 1 ]] || { echo "::error::$TARGET_REPO is not in allowed_repos"; exit 1; }
           fi
-          if [[ "$HAS_APP" == true ]]; then auth=app
+          # A second App for one other owner (#59). Set but missing a secret: fail, never fall back.
+          app=default
+          if [[ -n "$OWNER_APP_OWNER" ]]; then
+            [[ "$OWNER_APP_OWNER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::owner_app_owner must be a login"; exit 1; }
+            [[ "$HAS_OWNER_APP" == true ]] || { echo "::error::owner_app_owner is $OWNER_APP_OWNER, but the owner_app_id / owner_app_private_key secrets are not both set"; exit 1; }
+            owner="${TARGET_REPO%%/*}"
+            [[ "${OWNER_APP_OWNER,,}" == "${owner,,}" ]] && app=owner
+          fi
+          if [[ "$app" == owner ]]; then auth=app
+          elif [[ "$HAS_APP" == true ]]; then auth=app
           elif [[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" ]]; then auth=self
           else auth=host; fi
           {
             echo "auth=$auth"
+            echo "app=$app"
             echo "owner=${TARGET_REPO%%/*}"
             echo "name=${TARGET_REPO#*/}"
           } >> "$GITHUB_OUTPUT"
-          echo "target $TARGET_REPO${TARGET_REF:+@$TARGET_REF}, auth $auth"
+          echo "target $TARGET_REPO${TARGET_REF:+@$TARGET_REF}, auth $auth, app $app"
 
       # auth=app: a token scoped to the target repo; the agent pushes and calls gh as the App.
       - name: App token
@@ -258,8 +284,8 @@ jobs:
         if: steps.target.outputs.auth == 'app'
         uses: actions/create-github-app-token@v1
         with:
-          app-id: ${{ secrets.app_id }}
-          private-key: ${{ secrets.app_private_key }}
+          app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
+          private-key: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
 
