@@ -1,11 +1,18 @@
 #!/usr/bin/env node
 // CI wake: for every open PR labelled `ai-queue` in the given repos, start an agent fix round when
 // CI on its head commit failed or it has merge conflicts. Run on a schedule from the control repo
-// (template watch.yml).
+// (template watch.yml). With --review-repos it also runs the review loop there (lib/pr-review.mjs):
+// every open PR from a branch of the repo itself is reviewed once its CI is green, findings start a fix
+// round, and the new commit is reviewed again until a round is clear.
 //
 //   watch-prs.mjs --repos "o/a,o/b" --control owner/ops [--workflow agent.yml] [--max-rounds 3]
 //                 [--model sonnet] [--label ai-queue]
 //                 [--project-owner O --project-number N [--projects '{"owner/repo":N}'] [--field Agent]] [--dry-run]
+//                 [--review-repos "o/a"] [--review-workflow review.yml] [--max-review-rounds 7]
+//                 [--review-agent A] [--review-model M] [--trust "my-app[bot]"]
+//
+// --trust: other logins whose markers count: the App that agents and reviews post as. The label
+// `ai-queue-off` stops everything for a PR.
 //
 // At most one fix round per head commit and --max-rounds per PR; then one "needs a human" comment
 // and the board item (if the origin issue is known) goes to Needs human. Markers live in PR comments
@@ -16,6 +23,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { decide, fixPrompt, parseMarkers } from "../lib/pr-watch.mjs";
 import { NAME_RE } from "../lib/agents.mjs";
+import { reviewPrompt } from "../lib/pr-review.mjs";
 import { ghEnv } from "../lib/gh-run.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +37,13 @@ const workflow = arg("--workflow", "agent.yml");
 const maxRounds = Number(arg("--max-rounds", "3"));
 const defaultModel = arg("--model", "sonnet");
 const label = arg("--label", "ai-queue");
+const list = (name) => (arg(name, "") || "").split(",").map((s) => s.trim()).filter(Boolean);
+const reviewRepos = list("--review-repos");
+const reviewWorkflow = arg("--review-workflow", "review.yml");
+const maxReviewRounds = Number(arg("--max-review-rounds", "7"));
+const reviewAgent = arg("--review-agent", "");
+const reviewModel = arg("--review-model", "");
+const OFF = "ai-queue-off";
 const pOwner = arg("--project-owner", "");
 const pNumber = arg("--project-number", "");
 const pField = arg("--field", "Agent");
@@ -49,7 +64,7 @@ if (!repos.length) {
   console.error("watch-prs: no repos to watch (set AIQ_ALLOWED_REPOS on the control repo)");
   process.exit(1);
 }
-for (const r of [...repos, control]) if (!r || !SLUG.test(r)) {
+for (const r of [...repos, ...reviewRepos, control]) if (!r || !SLUG.test(r)) {
   console.error(`watch-prs: bad repo '${r}'`);
   process.exit(1);
 }
@@ -60,16 +75,18 @@ function gh(args) {
   return r.stdout;
 }
 
-const login = process.env.AIQ_LOGIN || gh(["api", "user", "-q", ".login"]).trim();
+const login = [process.env.AIQ_LOGIN || gh(["api", "user", "-q", ".login"]).trim(), ...list("--trust")];
 const rows = [];
 let errors = 0;
 
-for (const repo of repos) {
+const has = (all, repo) => all.some((r) => r.toLowerCase() === repo.toLowerCase());
+for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
+  const reviewing = has(reviewRepos, repo);
   let prs;
   try {
     prs = JSON.parse(gh([
-      "pr", "list", "-R", repo, "--label", label, "--state", "open", "--limit", "100",
-      "--json", "number,url,headRefName,baseRefName,headRefOid,mergeable,isDraft,statusCheckRollup,comments",
+      "pr", "list", "-R", repo, ...(reviewing ? [] : ["--label", label]), "--state", "open", "--limit", "100",
+      "--json", "number,url,headRefName,baseRefName,headRefOid,mergeable,isDraft,statusCheckRollup,comments,labels,author,isCrossRepository",
     ]));
   } catch (e) {
     console.log(`watch-prs: ${repo}: ${e.message}`);
@@ -77,13 +94,21 @@ for (const repo of repos) {
     continue;
   }
   for (const pr of prs) {
-    const d = decide(pr, { login, maxRounds });
+    const labels = (pr.labels ?? []).map((l) => l.name);
+    const mine = labels.includes(label) || !reviewing;
+    // Reviews run the PR's code on the runner host: never a fork's. Other bots (dependency updates)
+    // only when an agent's PR carries the label. A comment list this long may be cut off, and its markers lost.
+    const review = reviewing && !pr.isCrossRepository && (mine || !pr.author?.is_bot) && (pr.comments ?? []).length < 100;
+    if (!mine && !review) continue;
+    const d = labels.includes(OFF) ? { action: "skip", reason: `label ${OFF}` }
+      : decide(pr, { login, maxRounds, fixCi: mine && has(repos, repo), review: review ? { maxRounds: maxReviewRounds } : null });
     rows.push({ repo, pr: pr.number, action: d.action, reason: d.reason });
     console.log(`watch-prs: ${repo}#${pr.number}: ${d.action} (${d.reason})`);
     if (d.action === "skip" || dryRun) continue;
 
     // The run that opened the PR: its fix rounds use the same agent and model.
-    const o = parseMarkers(pr.comments, login).origin ?? {};
+    const markers = parseMarkers(pr.comments, login);
+    const o = markers.origin ?? {};
     const named = o.model && o.model !== "default" ? o.model : "";
     const origin = {
       issue: /^\d+$/.test(o.issue ?? "") ? o.issue : "",
@@ -93,8 +118,17 @@ for (const repo of repos) {
     };
 
     try {
-      if (d.action === "fix") {
-        const prompt = fixPrompt({ repo, pr, kind: d.kind, round: d.round, failed: d.failed });
+      if (d.action === "review") {
+        gh([
+          "workflow", "run", reviewWorkflow, "-R", control,
+          "-f", `repo=${repo}`, "-f", `pr=${pr.number}`, "-f", `sha=${pr.headRefOid}`, "-f", `round=${d.round}`,
+          "-f", `agent=${reviewAgent}`, "-f", `model=${reviewModel}`,
+          "-f", `prompt=${reviewPrompt({ repo, pr, round: d.round, previous: markers.reviewed })}`,
+        ]);
+        gh(["pr", "comment", pr.url, "--body",
+          `AI-Queue: started review round ${d.round} of ${maxReviewRounds} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`]);
+      } else if (d.action === "fix") {
+        const prompt = fixPrompt({ repo, pr, kind: d.kind, round: d.round, failed: d.failed, review: d.review });
         gh([
           "workflow", "run", workflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `pr=${pr.number}`, "-f", `issue=${origin.issue}`,
@@ -104,12 +138,12 @@ for (const repo of repos) {
         ]);
         const what = d.kind === "ci"
           ? `CI failed on \`${pr.headRefOid.slice(0, 8)}\` (${d.failed.map((f) => f.name).join(", ")})`
-          : "the branch has merge conflicts";
+          : d.kind === "review" ? `review round ${d.round} has findings` : "the branch has merge conflicts";
         gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: ${what}. Started fix round ${d.round} of ${maxRounds}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`]);
+          `AI-Queue: ${what}. Started ${d.kind === "review" ? "a fix round for them" : `fix round ${d.round} of ${maxRounds}`}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`]);
       } else if (d.action === "give-up") {
         gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic fix rounds.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
+          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
         const board = boardFor(repo);
         if (pOwner && board && origin.issue) {
           spawnSync("node", [path.join(here, "board.mjs"), "--owner", pOwner, "--project", board,

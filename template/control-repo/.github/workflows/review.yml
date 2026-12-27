@@ -1,0 +1,62 @@
+# One review round of a PR, started by watch.yml for the repos in AIQ_REVIEW_REPOS. The reviewer can't
+# change the PR; its verdict is posted as a PR comment. It moves no board item.
+#
+# Settings (repo variables): AIQ_REVIEW_RUNNER_LABELS (JSON, default the agent's runners), to give
+# reviews runners of their own, e.g. ["review-agent"].
+name: review
+run-name: "review ${{ inputs.repo }} PR #${{ inputs.pr }} round ${{ inputs.round }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Target repo (owner/name)"
+        required: true
+        type: string
+      pr:
+        description: "PR number"
+        required: true
+        type: string
+      sha:
+        description: "The PR's head commit (full SHA)"
+        required: true
+        type: string
+      round:
+        required: true
+        type: string
+        default: "1"
+      prompt:
+        description: "The review task"
+        required: true
+        type: string
+      agent:
+        required: false
+        type: string
+      model:
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    uses: NickLitt1/AI-Queue/.github/workflows/agent-job.yml@main
+    with:
+      repo: ${{ inputs.repo }}
+      pr: ${{ inputs.pr }}
+      review_sha: ${{ inputs.sha }}
+      review_round: ${{ inputs.round }}
+      prompt: ${{ inputs.prompt }}
+      agent: ${{ inputs.agent }}
+      model: ${{ inputs.model }}
+      allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
+      timeout_minutes: 50
+      runner_labels: >-
+        ${{ vars.AIQ_REVIEW_RUNNER_LABELS
+        || (inputs.agent == 'grok' || !inputs.agent && startsWith(inputs.model, 'grok')) && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]')
+        || inputs.agent && inputs.agent != 'claude' && format('["{0}-agent"]', inputs.agent)
+        || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
+    secrets:
+      app_id: ${{ secrets.AIQ_APP_ID }}
+      app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}

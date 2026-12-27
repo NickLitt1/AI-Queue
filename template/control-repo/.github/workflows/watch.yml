@@ -33,6 +33,12 @@ jobs:
       repos: ${{ vars.AIQ_WATCH_REPOS || vars.AIQ_ALLOWED_REPOS }}
       runner_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       max_rounds: ${{ fromJSON(vars.AIQ_MAX_FIX_ROUNDS || '3') }}
+      # The review loop (README, "Reviews"): off until AIQ_REVIEW_REPOS names a repo.
+      review_repos: ${{ vars.AIQ_REVIEW_REPOS }}
+      max_review_rounds: ${{ fromJSON(vars.AIQ_MAX_REVIEW_ROUNDS || '7') }}
+      review_agent: ${{ vars.AIQ_REVIEW_AGENT }}
+      review_model: ${{ vars.AIQ_REVIEW_MODEL }}
+      trusted_logins: ${{ vars.AIQ_BOT_LOGIN }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
       projects: ${{ vars.AIQ_PROJECTS }}

@@ -28,6 +28,7 @@ start, not hardened: its jobs can read everything your login user can.
 | `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
 | `.github/workflows/watch.yml` | Reusable CI wake: fix rounds for failing or conflicting agent PRs |
 | `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
+| `lib/pr-review.mjs`, `bin/post-review.mjs` | Review loop: review, fix, review again until clear ([docs/architecture.md](docs/architecture.md#reviews)) |
 | `runner/install-watch-timer.sh` | systemd timer that starts the watcher every 10 min (GitHub cron is best effort) |
 | `bin/governor.mjs`, `lib/governor.mjs`, `runner/install-governor.sh` | Board header with pace and the next slot time (pin the board's status update panel to keep it in view); optionally pace-managed runners |
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
