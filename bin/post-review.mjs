@@ -7,10 +7,12 @@
 //   post-review.mjs --repo owner/name --pr N --sha SHA --round R --exit CODE --result result.json [--run-url URL]
 //       after it: posts the verdict and review as one PR comment (lib/pr-review.mjs). Without a usable
 //       verdict it posts nothing and exits 1; the watcher then tries again later.
+//   post-review.mjs --stopped STATUS --job-id ID --repo owner/name --pr N [--run-url URL]
+//       after a review's fix round that ended without a commit on purpose: tells the watcher to leave it.
 //
 // With an App, the reviewer's own token is read-only, so only this script posts.
 import fs from "node:fs";
-import { readVerdict, reviewComment } from "../lib/pr-review.mjs";
+import { readVerdict, reviewComment, stoppedComment } from "../lib/pr-review.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
 function arg(name) {
@@ -29,6 +31,14 @@ function gh(args) {
 const [repo, pr, sha, round] = ["--repo", "--pr", "--sha", "--round"].map(arg);
 if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) die("--repo must be owner/name");
 if (!/^\d+$/.test(pr)) die("a review needs a PR number");
+const post = (body) => gh(["api", "-X", "POST", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${body}`, "--silent"]);
+
+if (process.argv.includes("--stopped")) {
+  const body = stoppedComment({ jobId: arg("--job-id"), status: arg("--stopped"), runUrl: arg("--run-url") });
+  if (!body) die("--job-id isn't one of a review's fix rounds");
+  post(body);
+  process.exit(0);
+}
 if (!/^[0-9a-f]{40}$/.test(sha)) die("the commit to review must be a full SHA");
 
 if (process.argv.includes("--check")) {
@@ -53,5 +63,5 @@ try {
 }
 const v = readVerdict(text);
 if (!v) die("the review didn't end with `RESULT: PASS review=CLEAR` or `review=CHANGES`; nothing posted");
-gh(["api", "-X", "POST", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${reviewComment({ ...v, sha, round, runUrl: arg("--run-url") })}`, "--silent"]);
+post(reviewComment({ ...v, sha, round, runUrl: arg("--run-url") }));
 console.log(`post-review: ${repo}#${pr} round ${round}: ${v.verdict}`);

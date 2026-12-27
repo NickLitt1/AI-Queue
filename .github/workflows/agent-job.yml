@@ -452,6 +452,18 @@ jobs:
             --exit "$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)" --result "$AIQ_OUT_DIR/result.json" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+      # A review's fix round that stops on purpose (BLOCKED) isn't a lost one: the watcher must not run it again.
+      - name: Leave the PR to a human
+        if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          STATUS: ${{ steps.finish.outputs.status }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
+          node "$AIQ_HOME/bin/post-review.mjs" --stopped "$STATUS" --job-id "$JOB_ID" --repo "$TARGET_REPO" --pr "$PR" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
       # (A review's fix round works on a PR that is already there, maybe a person's, so it marks nothing.)
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.

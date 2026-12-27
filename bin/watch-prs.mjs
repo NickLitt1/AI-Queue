@@ -83,17 +83,28 @@ let errors = 0;
 // has ended by now has its verdict or commit on the PR we read next, so nothing is started twice.
 // When they can't be read, every job counts as running.
 let active = [];
-if (reviewRepos.length) {
+function activeRuns() {
+  // In the order a run goes through them, so one that moves on between two calls isn't missed.
+  return ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) =>
+    gh(["api", `repos/${control}/actions/runs?status=${s}&per_page=100`, "--paginate", "--jq", ".workflow_runs[].display_title"]).split("\n"));
+}
+if (reviewRepos.length) refresh();
+function refresh() {
   try {
-    active = ["queued", "in_progress", "pending", "waiting", "requested"].flatMap((s) =>
-      gh(["api", `repos/${control}/actions/runs?status=${s}&per_page=100`, "--paginate", "--jq", ".workflow_runs[].display_title"]).split("\n"));
+    active = activeRuns();
   } catch (e) {
     active = null;
     errors++;
     console.log(`::warning title=watch-prs::can't read the control repo's runs: ${String(e.message).replace(/\r?\n/g, " ")}`);
   }
 }
-const isActive = (id) => active === null || active.some((t) => t.includes(`[${id}]`));
+function isActive(id) {
+  const found = () => active === null || active.some((t) => t.includes(`[${id}]`));
+  if (found()) return true;
+  // Look again before anything is started: a run goes back to queued between its jobs.
+  refresh();
+  return found();
+}
 /** All comments of a PR: `gh pr list` returns only the first 100, and a marker may be past them. */
 const allComments = (repo, n) => gh(["api", `repos/${repo}/issues/${n}/comments?per_page=100`, "--paginate", "--jq",
   ".[] | {login: .user.login, body, createdAt: .created_at, url: .html_url}"])
