@@ -23,6 +23,8 @@ test("the setup guide only names scripts, options, workflows and docs that exist
     }
     const wf = line.match(/gh workflow run (\S+\.yml)/)?.[1];
     if (wf) {
+      // Without it, a Grok or Codex setup would send its first real job to Claude's runners.
+      if (wf !== "watch.yml") assert.match(line, / -f agent=/, line);
       const src = read(`template/control-repo/.github/workflows/${wf}`);
       for (const [, input] of line.matchAll(/-f ([a-z_]+)=/g)) assert.match(src, new RegExp(`\\n {6}${input}:\\n`), `${wf} has no input ${input}`);
     }
