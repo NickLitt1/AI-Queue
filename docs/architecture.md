@@ -57,7 +57,9 @@ commits and PR land in the public repo, as with any contributor.
    line → Needs human (`needs-human=` wins over `gated-until=`). A Time gated run's date goes out as
    the finish step's `gated_until` output; the final-column board step writes it to `Gated until`
    (finish runs on the App token, which can't reach a user-owned board). A board missing the
-   `Blocked` column or the date field gets the fallback column (Blocked, then Needs human) and a warning.
+   `Blocked` column or the date field gets the fallback column (Blocked, then Needs human) and a warning;
+   re-running `bin/setup-board.mjs --number <n>` adds them (existing `Agent` options are sent back
+   with their ids, so every item keeps its value).
    If that item's `Gated until` is still after today, the final step keeps **Time gated** instead of
    the result column and leaves the date alone (a passing run must not end a gate early). The result
    is still the summary's column and the value the repo finish hook gets. "Today" is the caller's
