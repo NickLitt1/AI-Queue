@@ -112,7 +112,7 @@ Follow sections 1 to 3 of [runner-setup.md](runner-setup.md), with these points:
   `XAI_API_KEY` or `ANTHROPIC_API_KEY`). `~/.config/ai-queue/runner.env` isn't used.
 - **Programs:** the agent's CLI, node and `gh` must all be installed outside `/home`.
 - **Second runner:** run the install again with another `--name` and `--labels aiq-control`.
-- **Board token:** the watcher (step 5) and a board on a personal account can't use the App. The person makes a
+- **Board token:** the watcher (step 5) and any board need more than the App's tokens give. The person makes a
   classic token with `repo`, `project`, `read:org` and `read:discussion`, then runs
   `gh secret set AIQ_BOARD_TOKEN -R <control>`, which asks for it. If they don't want that, skip the watcher
   and the board.
@@ -155,7 +155,7 @@ the first real job is what proves pushing works. Say so.
 |---|---|
 | Run stays queued | No online runner has the job's label. Compare the labels above with `<agent>-agent` |
 | Run fails before any step, or the runner won't register | In an organization: Settings → Actions → General must allow reusable workflows and actions from `NickLitt1/AI-Queue` and `actions/*`, and self-hosted runners for repos |
-| "Libicu's dependencies is missing" | `sudo ~/aiq-runners/<name>/bin/installdependencies.sh`, then the install again |
+| "Libicu's dependencies is missing" | `sudo ~/aiq-runners/<name>/bin/installdependencies.sh` (hardened: `/var/lib/<runner user>/runners/<name>/bin/…`), then the install again |
 | "is not logged in" | Quick start: step 3, then `systemctl --user restart aiq-runner-<name>`. Hardened: run the installer again with the new login file; it restarts the runner |
 | "is not on this runner's PATH" | `--path-prepend` lacks the CLI's folder |
 | Can't clone or push the target | Quick start: `gh auth setup-git`. Hardened: the App must be installed on that repo, and `--serve` must list it |
