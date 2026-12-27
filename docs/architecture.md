@@ -146,23 +146,27 @@ runs a review loop on every open PR:
    finding or answers it with evidence.
 4. The new commit goes back to step 1, until a round is clear.
 
-It stops for a human after `AIQ_MAX_REVIEW_ROUNDS` rounds (default 7), after two reviews of one commit
-that gave no verdict, or when a fix round disputes every finding.
+It stops for a human after `AIQ_MAX_REVIEW_ROUNDS` rounds in a row that weren't clear (default 7), or when a
+review or its fix round ended twice without a result (no verdict, or no new commit). A job that is still
+queued or running never counts, however long it waits: the watcher looks up its run in the control repo.
+To start a PR over, comment `/ai-queue restart` on it, as a login the watcher trusts.
 
 - **Which PRs:** those from branches of the repo itself. Never a fork's: a review runs the PR's code on
   the runner host. Drafts wait. Other bots' PRs are skipped unless labelled `ai-queue`. The label
-  `ai-queue-off` stops everything for a PR, for example while you are pushing to it yourself.
+  `ai-queue-off` stops everything for a PR, for example while you are pushing to it yourself. A person's PR
+  stays theirs: only review findings start fix rounds on it, not CI failures, unless it has the `ai-queue`
+  label.
 - **CI is required:** a PR with no checks is never reviewed.
 - **The reviewer can't change the PR** through the token it gets with a GitHub App: that one is read-only.
   On a host with its own `gh` or git login (or the hardened mode's App key) that is a guard against
-  mistakes, not a wall: the prompt is what stops it.
+  mistakes, not a wall: the prompt is what stops it. The repo's `finish.sh` hook doesn't run for reviews.
 - **A clear round is advice.** Nothing merges on it. An agent that can comment as your App could write the
   marker the watcher reads, so don't build auto-merge on it as it is.
 - **The reviewer** is `AIQ_REVIEW_AGENT` / `AIQ_REVIEW_MODEL`: a different agent or a stronger model than the
   one that writes finds more. It must be Claude or Grok (a `text` agent keeps only its last lines).
   `AIQ_REVIEW_RUNNER_LABELS` gives reviews runners of their own.
 - **Markers:** the loop's state is in PR comments (`aiq:review`, `aiq:reviewed`, `aiq:fix`), trusted only
-  from the watcher's login and `AIQ_BOT_LOGIN`. To restart a PR it gave up on, delete that comment.
+  from the watcher's login and `AIQ_BOT_LOGIN`.
 
 ## Pace: decided at dispatch, shown on the board
 
@@ -243,7 +247,7 @@ issue it came from, which model). The control repo's `watch.yml` runs every 10 m
 - CI still running, green, or no checks → nothing.
 
 It polls rather than listening for events, so target repos need no workflow, token or webhook.
-Markers are only trusted from the watcher's own login. Removing the `ai-queue` label from a PR stops
+Markers are only trusted from the watcher's own login and the ones in `AIQ_BOT_LOGIN`. Removing the `ai-queue` label from a PR stops
 the watcher for it.
 
 

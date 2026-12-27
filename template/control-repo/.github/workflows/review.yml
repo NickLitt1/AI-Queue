@@ -4,7 +4,7 @@
 # Settings (repo variables): AIQ_REVIEW_RUNNER_LABELS (JSON, default the agent's runners), to give
 # reviews runners of their own, e.g. ["review-agent"].
 name: review
-run-name: "review ${{ inputs.repo }} PR #${{ inputs.pr }} round ${{ inputs.round }}"
+run-name: "review ${{ inputs.repo }} PR #${{ inputs.pr }} round ${{ inputs.round }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}"
 
 on:
   workflow_dispatch:
@@ -29,6 +29,10 @@ on:
         description: "The review task"
         required: true
         type: string
+      job_id:
+        description: "The watcher's id for this round; it finds the run by it"
+        required: false
+        type: string
       agent:
         required: false
         type: string
@@ -47,6 +51,7 @@ jobs:
       pr: ${{ inputs.pr }}
       review_sha: ${{ inputs.sha }}
       review_round: ${{ inputs.round }}
+      job_id: ${{ inputs.job_id }}
       prompt: ${{ inputs.prompt }}
       agent: ${{ inputs.agent }}
       model: ${{ inputs.model }}

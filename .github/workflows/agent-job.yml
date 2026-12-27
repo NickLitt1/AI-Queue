@@ -270,11 +270,12 @@ jobs:
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
 
-      # What a reviewer gets instead: it can read the repo and nothing more.
+      # What a reviewer gets instead: it can read the repo and nothing more. v2, not v1: v1 silently
+      # ignores the permission inputs and returns a token with everything the App may do.
       - name: App token (read-only, for a review)
         id: app_read
         if: steps.target.outputs.auth == 'app' && inputs.review_sha != ''
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.app_id }}
           private-key: ${{ secrets.app_private_key }}
@@ -383,11 +384,15 @@ jobs:
 
       # The repo's end-of-job hook, copied before the agent runs so the agent can't change what runs
       # after it.
+      # Not in a review: there the hook would be the PR's own code, run with a token that can write.
       - name: Pin repo hooks
         working-directory: repo
+        env:
+          REVIEW_SHA: ${{ inputs.review_sha }}
         run: |
+          rm -rf "$RUNNER_TEMP/aiq-hooks"
           mkdir -p "$RUNNER_TEMP/aiq-hooks"
-          if [[ -f .github/ai-queue/finish.sh ]]; then
+          if [[ -z "$REVIEW_SHA" && -f .github/ai-queue/finish.sh ]]; then
             cp .github/ai-queue/finish.sh "$RUNNER_TEMP/aiq-hooks/finish.sh"
             echo "Repo finish hook: .github/ai-queue/finish.sh"
           fi
@@ -447,10 +452,11 @@ jobs:
             --exit "$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)" --result "$AIQ_OUT_DIR/result.json" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+      # (A review's fix round works on a PR that is already there, maybe a person's, so it marks nothing.)
       # A PR the agent opened gets the ai-queue label and an origin marker, so the control repo's
       # watcher (watch.yml) starts a fix round when its CI fails.
       - name: Track PR
-        if: always() && inputs.track_prs && inputs.review_sha == '' && steps.finish.outputs.status != 'Failed'
+        if: always() && inputs.track_prs && inputs.review_sha == '' && !startsWith(inputs.job_id, 'aiq-review-fix-') && steps.finish.outputs.status != 'Failed'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -466,7 +472,7 @@ jobs:
 
       # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
       - name: Repo finish hook
-        if: always()
+        if: always() && inputs.review_sha == ''
         continue-on-error: true
         working-directory: repo
         env:

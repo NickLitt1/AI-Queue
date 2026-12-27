@@ -21,9 +21,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { decide, fixPrompt, parseMarkers } from "../lib/pr-watch.mjs";
+import { decide, fixPrompt, parseMarkers, RESTART } from "../lib/pr-watch.mjs";
 import { NAME_RE } from "../lib/agents.mjs";
-import { reviewPrompt } from "../lib/pr-review.mjs";
+import { reviewFixJobId, reviewJobId, reviewPrompt } from "../lib/pr-review.mjs";
 import { ghEnv } from "../lib/gh-run.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -79,13 +79,33 @@ const login = [process.env.AIQ_LOGIN || gh(["api", "user", "-q", ".login"]).trim
 const rows = [];
 let errors = 0;
 
+// Titles of the control repo's unfinished runs; they hold the job ids. Read before any PR: a run that
+// has ended by now has its verdict or commit on the PR we read next, so nothing is started twice.
+// When they can't be read, every job counts as running.
+let active = [];
+if (reviewRepos.length) {
+  try {
+    active = ["queued", "in_progress", "pending", "waiting", "requested"].flatMap((s) =>
+      gh(["api", `repos/${control}/actions/runs?status=${s}&per_page=100`, "--paginate", "--jq", ".workflow_runs[].display_title"]).split("\n"));
+  } catch (e) {
+    active = null;
+    errors++;
+    console.log(`::warning title=watch-prs::can't read the control repo's runs: ${String(e.message).replace(/\r?\n/g, " ")}`);
+  }
+}
+const isActive = (id) => active === null || active.some((t) => t.includes(`[${id}]`));
+/** All comments of a PR: `gh pr list` returns only the first 100, and a marker may be past them. */
+const allComments = (repo, n) => gh(["api", `repos/${repo}/issues/${n}/comments?per_page=100`, "--paginate", "--jq",
+  ".[] | {login: .user.login, body, createdAt: .created_at, url: .html_url}"])
+  .split("\n").filter(Boolean).map((l) => JSON.parse(l)).map(({ login: by, ...c }) => ({ ...c, author: { login: by } }));
+
 const has = (all, repo) => all.some((r) => r.toLowerCase() === repo.toLowerCase());
 for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
   const reviewing = has(reviewRepos, repo);
   let prs;
   try {
     prs = JSON.parse(gh([
-      "pr", "list", "-R", repo, ...(reviewing ? [] : ["--label", label]), "--state", "open", "--limit", "100",
+      "pr", "list", "-R", repo, ...(reviewing ? [] : ["--label", label]), "--state", "open", "--limit", reviewing ? "500" : "100",
       "--json", "number,url,headRefName,baseRefName,headRefOid,mergeable,isDraft,statusCheckRollup,comments,labels,author,isCrossRepository",
     ]));
   } catch (e) {
@@ -97,11 +117,20 @@ for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
     const labels = (pr.labels ?? []).map((l) => l.name);
     const mine = labels.includes(label) || !reviewing;
     // Reviews run the PR's code on the runner host: never a fork's. Other bots (dependency updates)
-    // only when an agent's PR carries the label. A comment list this long may be cut off, and its markers lost.
-    const review = reviewing && !pr.isCrossRepository && (mine || !pr.author?.is_bot) && (pr.comments ?? []).length < 100;
+    // only when an agent's PR carries the label.
+    const review = reviewing && !pr.isCrossRepository && (mine || !pr.author?.is_bot);
     if (!mine && !review) continue;
+    if (review && (pr.comments ?? []).length >= 100) {
+      try {
+        pr.comments = allComments(repo, pr.number);
+      } catch (e) {
+        console.log(`watch-prs: ${repo}#${pr.number}: ${e.message}`);
+        errors++;
+        continue;
+      }
+    }
     const d = labels.includes(OFF) ? { action: "skip", reason: `label ${OFF}` }
-      : decide(pr, { login, maxRounds, fixCi: mine && has(repos, repo), review: review ? { maxRounds: maxReviewRounds } : null });
+      : decide(pr, { login, maxRounds, fixCi: mine && has(repos, repo), review: review ? { maxRounds: maxReviewRounds, isActive } : null });
     rows.push({ repo, pr: pr.number, action: d.action, reason: d.reason });
     console.log(`watch-prs: ${repo}#${pr.number}: ${d.action} (${d.reason})`);
     if (d.action === "skip" || dryRun) continue;
@@ -118,32 +147,38 @@ for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
     };
 
     try {
+      // The review loop's marker goes first: a job that then fails to start is tried again, while one
+      // started without its marker would be started on every tick.
       if (d.action === "review") {
+        gh(["pr", "comment", pr.url, "--body",
+          `AI-Queue: started review round ${d.round} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`]);
         gh([
           "workflow", "run", reviewWorkflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `pr=${pr.number}`, "-f", `sha=${pr.headRefOid}`, "-f", `round=${d.round}`,
-          "-f", `agent=${reviewAgent}`, "-f", `model=${reviewModel}`,
+          "-f", `job_id=${reviewJobId(pr.number, pr.headRefOid)}`, "-f", `agent=${reviewAgent}`, "-f", `model=${reviewModel}`,
           "-f", `prompt=${reviewPrompt({ repo, pr, round: d.round, previous: markers.reviewed })}`,
         ]);
-        gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: started review round ${d.round} of ${maxReviewRounds} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`]);
       } else if (d.action === "fix") {
         const prompt = fixPrompt({ repo, pr, kind: d.kind, round: d.round, failed: d.failed, review: d.review });
-        gh([
+        const dispatch = () => gh([
           "workflow", "run", workflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `pr=${pr.number}`, "-f", `issue=${origin.issue}`,
           "-f", `model=${origin.model}`,
           // Only when named: a control repo from before the agent input refuses the dispatch otherwise.
-          ...(origin.agent ? ["-f", `agent=${origin.agent}`] : []), "-f", `prompt=${prompt}`,
+          ...(origin.agent ? ["-f", `agent=${origin.agent}`] : []),
+          ...(d.kind === "review" ? ["-f", `job_id=${reviewFixJobId(pr.number, pr.headRefOid)}`] : []),
+          "-f", `prompt=${prompt}`,
         ]);
         const what = d.kind === "ci"
           ? `CI failed on \`${pr.headRefOid.slice(0, 8)}\` (${d.failed.map((f) => f.name).join(", ")})`
           : d.kind === "review" ? `review round ${d.round} has findings` : "the branch has merge conflicts";
+        if (d.kind !== "review") dispatch();
         gh(["pr", "comment", pr.url, "--body",
           `AI-Queue: ${what}. Started ${d.kind === "review" ? "a fix round for them" : `fix round ${d.round} of ${maxRounds}`}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`]);
+        if (d.kind === "review") dispatch();
       } else if (d.action === "give-up") {
         gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
+          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds. To start over, comment \`${RESTART}\` as a login the watcher trusts.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
         const board = boardFor(repo);
         if (pOwner && board && origin.issue) {
           spawnSync("node", [path.join(here, "board.mjs"), "--owner", pOwner, "--project", board,

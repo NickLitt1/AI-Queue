@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RETRY_AFTER_MS, readVerdict, reviewComment } from "../lib/pr-review.mjs";
+import { GRACE_MS, readVerdict, reviewComment, reviewFixJobId, reviewJobId } from "../lib/pr-review.mjs";
 import { decide, parseMarkers } from "../lib/pr-watch.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -20,8 +20,8 @@ const pr = (over = {}) => ({
 });
 const started = (sha, round = 1, at) => by(`<!-- aiq:review sha=${sha} round=${round} -->`, "me", at);
 const reviewed = (sha, round, verdict, login = "app") => by(reviewComment({ verdict, body: "text", sha, round }), login);
-const next = (p, maxRounds = 7) => {
-  const d = decide(p, { login: ["me", "app[bot]"], fixCi: false, review: { maxRounds, now: NOW } });
+const next = (p, maxRounds = 7, active = []) => {
+  const d = decide(p, { login: ["me", "app[bot]"], fixCi: false, review: { maxRounds, now: NOW, isActive: (id) => active.includes(id) } });
   return `${d.action}${d.kind ? ` ${d.kind}` : ""}${d.round ? ` ${d.round}` : ""}`;
 };
 
@@ -42,18 +42,39 @@ test("the loop: review, fix the findings, review the new commit, until clear", (
 
 test("no review while CI runs, fails or has no checks, on conflicts, or for a draft", () => {
   for (const over of [{ statusCheckRollup: [check(null)] }, { statusCheckRollup: [check("FAILURE")] }, { statusCheckRollup: [] },
+    { statusCheckRollup: [check("CANCELLED"), check("SKIPPED")] },
     { mergeable: "CONFLICTING" }, { isDraft: true }]) assert.equal(next(pr(over)), "skip", JSON.stringify(over));
   assert.equal(decide(pr(), { login: "me" }).action, "skip", "off unless asked for");
 });
 
-test("it stops for a human at the round cap, and after two reviews without a verdict", () => {
+test("it stops for a human at the round cap, counted since the last clear round", () => {
+  const C = "c".repeat(40);
   const two = [reviewed(B, 1, "CHANGES"), reviewed(A, 2, "CHANGES")];
   assert.equal(next(pr({ comments: two }), 2), "give-up review");
-  assert.equal(next(pr({ headRefOid: "c".repeat(40), comments: two }), 2), "give-up review");
-  const old = new Date(NOW - RETRY_AFTER_MS - 1000).toISOString();
-  assert.equal(next(pr({ comments: [started(A, 1, old)] })), "review 1", "one retry");
-  assert.equal(next(pr({ comments: [started(A, 1, old), started(A, 1, old)] })), "give-up review");
-  assert.equal(next(pr({ comments: [by("<!-- aiq:gave-up sha=x -->")] })), "skip");
+  assert.equal(next(pr({ headRefOid: C, comments: two }), 2), "give-up review");
+  assert.equal(next(pr({ headRefOid: C, comments: [reviewed(A, 1, "CLEAR"), reviewed(B, 2, "CLEAR")] }), 2), "review 3");
+});
+
+test("a job that is queued or running is never started again; one that ended without a result is, once", () => {
+  const old = new Date(NOW - 100 * GRACE_MS).toISOString();
+  const fix = (at) => by(`<!-- aiq:fix sha=${A} round=1 kind=review -->`, "me", at);
+  for (const [id, start, before, again] of [
+    [reviewJobId(5, A), (at) => started(A, 1, at), [], "review 1"],
+    [reviewFixJobId(5, A), fix, [reviewed(A, 1, "CHANGES")], "fix review 1"],
+  ]) {
+    assert.equal(next(pr({ comments: [...before, start(old)] }), 7, [id]), "skip");
+    assert.equal(next(pr({ comments: [...before, start(old), start(old)] }), 7, [id]), "skip");
+    assert.equal(next(pr({ comments: [...before, start(new Date(NOW - 60_000).toISOString())] })), "skip", "just started");
+    assert.equal(next(pr({ comments: [...before, start(old)] })), again);
+    assert.equal(next(pr({ comments: [...before, start(old), start(old)] })), "give-up review");
+  }
+});
+
+test("giving up lasts until a trusted login comments /ai-queue restart", () => {
+  const gone = [reviewed(A, 1, "CHANGES"), by("<!-- aiq:gave-up sha=x -->")];
+  assert.equal(next(pr({ comments: gone })), "skip");
+  assert.equal(next(pr({ comments: [...gone, by("/ai-queue restart", "stranger")] })), "skip");
+  assert.equal(next(pr({ comments: [...gone, by("/ai-queue restart\n")] })), "review 1");
 });
 
 test("only trusted logins' verdicts count, and review rounds don't use up CI fix rounds", () => {
@@ -79,7 +100,7 @@ test("a review can't forge a marker through text it quotes", () => {
 });
 
 /** Runs a script with a fake gh that answers `pr list`, `api user` and `api repos/…/pulls/5`, and records calls. */
-function run(script, args, { prs = {}, pull = {}, env = {}, files = {} } = {}) {
+function run(script, args, { prs = {}, pull = {}, env = {}, files = {}, runs = "", rest = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-review-"));
   const log = path.join(dir, "calls");
   for (const [n, v] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), JSON.stringify(v));
@@ -87,6 +108,8 @@ function run(script, args, { prs = {}, pull = {}, env = {}, files = {} } = {}) {
 const a=process.argv.slice(2);require("fs").appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
 if(a[1]==="user")console.log("me");
 if(a[1]==="list")console.log(JSON.stringify((${JSON.stringify(prs)})[a[a.indexOf("-R")+1]]||[]));
+if(/actions\\/runs/.test(a[1])){if(${JSON.stringify(runs)}==="fail")process.exit(1);if(/status=queued/.test(a[1]))console.log(${JSON.stringify(runs)})}
+if(/comments\\?per_page/.test(a[1]))for(const c of ${JSON.stringify(rest)})console.log(JSON.stringify(c));
 if(a[1]&&a[1].endsWith("/pulls/5"))console.log(${JSON.stringify(JSON.stringify(pull))});
 `, { mode: 0o755 });
   const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(AIQ_|GITHUB_|GH_)/.test(k)));
@@ -94,7 +117,8 @@ if(a[1]&&a[1].endsWith("/pulls/5"))console.log(${JSON.stringify(JSON.stringify(p
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
   return { r, calls, dispatches: calls.filter((c) => c[0] === "workflow"), comments: calls.filter((c) => c[0] === "pr" && c[1] === "comment").map((c) => c.at(-1)) };
 }
-const watch = (prs, ...args) => run("bin/watch-prs.mjs", ["--repos", "o/r", "--control", "o/ops", "--review-repos", "o/r", "--trust", "app[bot]", ...args], { prs: { "o/r": prs } });
+const watch = (prs, ...args) => watchWith({}, prs, ...args);
+const watchWith = (opts, prs, ...args) => run("bin/watch-prs.mjs", ["--repos", "o/r", "--control", "o/ops", "--review-repos", "o/r", "--trust", "app[bot]", ...args], { prs: { "o/r": prs }, ...opts });
 const field = (call, k) => call.find((x) => x.startsWith(`${k}=`))?.slice(k.length + 1);
 
 test("watch-prs starts a review with the commit and round, and a fix with the exact review", () => {
@@ -115,13 +139,35 @@ test("watch-prs starts a review with the commit and round, and a fix with the ex
 });
 
 test("watch-prs never reviews a fork, another bot's PR, or one labelled ai-queue-off", () => {
-  const skip = [{ isCrossRepository: true }, { author: { login: "app/renovate", is_bot: true } }, { labels: [{ name: "ai-queue-off" }] }, { comments: Array(100).fill(by("x")) }];
+  const skip = [{ isCrossRepository: true }, { author: { login: "app/renovate", is_bot: true } }, { labels: [{ name: "ai-queue-off" }] }];
   assert.equal(watch(skip.map((o) => pr(o))).dispatches.length, 0);
   assert.equal(watch([pr({ author: { login: "app/me", is_bot: true }, labels: [{ name: "ai-queue" }] })]).dispatches.length, 1);
   // CI fix rounds stay with PRs that carry the label.
   assert.equal(watch([pr({ statusCheckRollup: [check("FAILURE")] })]).dispatches.length, 0);
   assert.equal(watch([pr({ statusCheckRollup: [check("FAILURE")], labels: [{ name: "ai-queue" }] })]).dispatches.length, 1);
   assert.equal(watch([pr()], "--dry-run").dispatches.length, 0);
+});
+
+test("watch-prs looks up runs before PRs, finds a job by its id, and waits when it can't", () => {
+  const lost = pr({ comments: [started(A, 1, "2026-01-01T00:00:00Z")] });
+  const w = watch([lost]);
+  assert.equal(w.dispatches.length, 1);
+  assert.ok(w.calls.findIndex((c) => /actions\/runs/.test(c[1])) < w.calls.findIndex((c) => c[1] === "list"));
+  assert.ok(w.calls.findIndex((c) => c[1] === "comment") < w.calls.findIndex((c) => c[0] === "workflow"), "marker first");
+  // The id the watcher looks for is the one the run's name shows.
+  const id = field(w.dispatches[0], "job_id");
+  assert.match(read("template/control-repo/.github/workflows/review.yml"), /run-name: .*format\(' \[\{0\}\]', inputs\.job_id\)/);
+  assert.equal(watchWith({ runs: `review o/r PR #5 round 1 [${id}]` }, [lost]).dispatches.length, 0);
+  const blind = watchWith({ runs: "fail" }, [lost]);
+  assert.equal(blind.dispatches.length, 0);
+  assert.equal(blind.r.status, 1);
+  assert.match(blind.r.stdout, /review of a{8} is queued or running/);
+});
+
+test("watch-prs reads every comment of a long PR", () => {
+  const rest = [{ login: "app[bot]", body: reviewComment({ verdict: "CLEAR", body: "t", sha: A, round: 1 }), createdAt: "2026-12-27T11:00:00Z", url: "u" }];
+  assert.equal(watchWith({ rest }, [pr({ comments: Array(100).fill(by("x")) })]).dispatches.length, 0);
+  assert.equal(watchWith({}, [pr({ comments: Array(100).fill(by("x")) })]).dispatches.length, 1);
 });
 
 const post = (result, ...args) => run("bin/post-review.mjs", ["--repo", "o/r", "--pr", "5", "--sha", A, "--round", "2", "--exit", "0", "--result", "$DIR/result.json", ...args], { files: { "result.json": result } });
@@ -150,6 +196,12 @@ test("agent-job.yml: a reviewer gets the read-only token, and the PR is checked 
   const wf = read(".github/workflows/agent-job.yml");
   const step = (n) => wf.split(/\n(?= {6}- name: )/).find((s) => s.includes(`- name: ${n}\n`));
   assert.match(step("App token (read-only, for a review)"), /permission-contents: read\n {10}permission-issues: read\n {10}permission-pull-requests: read/);
+  // v1 ignores permission-* and would hand the reviewer everything the App can do.
+  assert.match(step("App token (read-only, for a review)"), /uses: actions\/create-github-app-token@v2\n/);
+  assert.match(step("Repo finish hook"), /if: always\(\) && inputs\.review_sha == ''\n/);
+  assert.match(step("Pin repo hooks"), /-z "\$REVIEW_SHA" && -f \.github\/ai-queue\/finish\.sh/);
+  assert.match(step("Track PR"), /!startsWith\(inputs\.job_id, 'aiq-review-fix-'\)/);
+  assert.ok(reviewFixJobId(5, A).startsWith("aiq-review-fix-"));
   assert.match(step("Run agent"), /GH_TOKEN: \$\{\{ steps\.app_read\.outputs\.token \|\| steps\.app\.outputs\.token \}\}/);
   assert.match(step("Check out the target repo"), /token: \$\{\{ steps\.app_read\.outputs\.token \|\| /);
   assert.ok(wf.indexOf("- name: Check the PR to review") < wf.indexOf("- name: Check out the target repo"));
