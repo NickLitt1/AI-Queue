@@ -24,6 +24,27 @@ on:
         description: "Model for fix rounds when the PR's origin marker doesn't name one."
         type: string
         default: sonnet
+      review_repos:
+        description: "Comma list of repos whose PRs get the review loop: reviewed when CI is green, fixed, reviewed again until clear. Needs review.yml in the calling repo. Empty = off."
+        type: string
+        default: ""
+      review_workflow:
+        type: string
+        default: review.yml
+      max_review_rounds:
+        type: number
+        default: 7
+      review_agent:
+        description: "Agent that reviews (empty = the one review_model belongs to, else claude)."
+        type: string
+        default: ""
+      review_model:
+        type: string
+        default: ""
+      trusted_logins:
+        description: "Comma list of other logins whose PR markers count: the GitHub App agents run as, e.g. my-app[bot]."
+        type: string
+        default: ""
       project_owner:
         type: string
         default: ""
@@ -82,6 +103,12 @@ jobs:
           WORKFLOW: ${{ inputs.agent_workflow }}
           MAX_ROUNDS: ${{ inputs.max_rounds }}
           MODEL: ${{ inputs.model }}
+          REVIEW_REPOS: ${{ inputs.review_repos }}
+          REVIEW_WORKFLOW: ${{ inputs.review_workflow }}
+          MAX_REVIEW_ROUNDS: ${{ inputs.max_review_rounds }}
+          REVIEW_AGENT: ${{ inputs.review_agent }}
+          REVIEW_MODEL: ${{ inputs.review_model }}
+          TRUST: ${{ inputs.trusted_logins }}
           P_OWNER: ${{ inputs.project_owner }}
           P_NUMBER: ${{ inputs.project_number }}
           P_FIELD: ${{ inputs.project_field }}
@@ -93,6 +120,8 @@ jobs:
           # shellcheck disable=SC2086  # $DRY is empty or one flag
           node aiq/bin/watch-prs.mjs --repos "$REPOS" --control "$GITHUB_REPOSITORY" --workflow "$WORKFLOW" \
             --max-rounds "$MAX_ROUNDS" --model "$MODEL" \
+            --review-repos "$REVIEW_REPOS" --review-workflow "$REVIEW_WORKFLOW" --max-review-rounds "$MAX_REVIEW_ROUNDS" \
+            --review-agent "$REVIEW_AGENT" --review-model "$REVIEW_MODEL" --trust "$TRUST" \
             --project-owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY
 
       - name: Move finished items to Done

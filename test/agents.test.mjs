@@ -174,3 +174,16 @@ test("agent-test catches the problems a new agent brings", () => {
   fails("exit 5", /✗ run ended by itself, exit 0: exit 5/);
   fails("", /✗ agent file is valid: .*output must be/, minimal({ output: "nope" }));
 });
+
+test("a setup error can't replace the verdict of a run that has a result", () => {
+  // An agent working on AI-Queue runs these tests inside its job; they write `error=` to $GITHUB_OUTPUT.
+  const { r, read, finish } = job(`echo "error=fake" >> "\${GITHUB_OUTPUT:-unset}"; echo 'RESULT: BLOCKED no key needs-human=secret'`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(read("gh-out") ?? "", /fake/, "the agent doesn't get the step's output file");
+  assert.equal(finish, "finish: Needs human (needs-human=secret)");
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "RESULT: PASS" }));
+  const fin = (...a) => spawnSync("node", [path.join(root, "bin/finish.mjs"), "--setup-error", "not logged in", ...a], { encoding: "utf8", env: baseEnv }).stdout.trim();
+  assert.equal(fin("--exit", "0", "--result", path.join(dir, "result.json")), "finish: Done (RESULT: PASS)");
+  assert.equal(fin("--exit", "3", "--result", path.join(dir, "none.json")), "finish: Failed (not logged in)");
+});
