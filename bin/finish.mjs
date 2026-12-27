@@ -58,7 +58,8 @@ if (outcome === "cancelled") decision = { status: "Failed", why: "run cancelled"
 // A failure with a known cause (no login, usage limit) says so instead of "no result event".
 const known = knownFailure({ agentExit, resultEvent, hasResultLine: Boolean(decision.result), def });
 if (known) decision = { status: "Failed", why: known };
-if (arg("--setup-error")) decision = { status: "Failed", why: arg("--setup-error") };
+// Only for a run that never started: one with a result did, whatever the step outputs say.
+if (arg("--setup-error") && !resultEvent) decision = { status: "Failed", why: arg("--setup-error") };
 
 const r = decision.result;
 const outputs = {

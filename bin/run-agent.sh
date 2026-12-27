@@ -127,6 +127,9 @@ while IFS= read -r -d '' rec; do
     arg) CMD+=("$v") ;;
   esac
 done < "$SPEC/spec"
+# The step's output file is for the launch check above. The agent, and whatever tests or scripts it
+# runs, must not be able to write there: finish.mjs reads `error` from it.
+unset GITHUB_OUTPUT
 if [[ "$PLAIN" == 1 ]]; then
   [[ -z "${BASH_ENV:-}" ]] || export AIQ_PREV_BASH_ENV="$BASH_ENV"
   export BASH_ENV="$ROOT/bin/plain-tool-shell.sh"

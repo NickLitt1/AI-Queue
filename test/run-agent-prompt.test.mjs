@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // Inside an agent job the test's own env has the job's AIQ_* (prompt, skill, PR url...): drop them,
 // so each test sees only what it sets.
-const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AIQ_")));
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AIQ_") && k !== "GITHUB_OUTPUT"));
 
 /** Runs run-agent.sh with a fake `claude` that just saves its stdin (the prompt). */
 function prompt(env, files = {}) {
