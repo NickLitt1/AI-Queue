@@ -8,4 +8,7 @@ test("parseDuration reads each unit", () => {
   assert.equal(parseDuration("2h"), 7200);
   assert.equal(parseDuration("1d"), 86_400);
   assert.equal(parseDuration("soon"), null);
+  assert.equal(parseDuration("1h30m"), 5400);
+  assert.equal(parseDuration("5mfoo"), null);
+  assert.equal(parseDuration(""), null);
 });
