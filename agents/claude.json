@@ -1,0 +1,27 @@
+{
+  "label": "Claude",
+  "command": [
+    "claude", "-p", "--output-format", "stream-json", "--verbose",
+    "--permission-mode", "bypassPermissions", "--dangerously-skip-permissions",
+    "--settings", "{\"permissions\":{\"deny\":[\"Workflow\",\"ScheduleWakeup\",\"ReportFindings\",\"CronCreate\",\"CronDelete\",\"CronList\",\"RemoteTrigger\",\"PushNotification\",\"DesignSync\",\"NotebookEdit\",\"EnterWorktree\",\"ExitWorktree\"]}}"
+  ],
+  "prompt": "stdin",
+  "output": "claude-json",
+  "model": { "args": ["--model", "{model}"], "default": "sonnet" },
+  "impliedBy": "^(sonnet|opus|opusplan|haiku|fable|best|default)$|claude",
+  "resume": ["--resume", "{session}"],
+  "noMcp": { "args": ["--strict-mcp-config"] },
+  "noSkills": { "args": ["--disable-slash-commands"] },
+  "plainToolShells": false,
+  "login": {
+    "envAny": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
+    "command": ["claude", "auth", "status"],
+    "match": "\"loggedIn\": *true",
+    "fix": "claude setup-token → ~/.config/ai-queue/runner.env"
+  },
+  "failures": {
+    "login": "Failed to authenticate|claude auth login|setup-token|OAuth token has expired|Invalid API key",
+    "limit": "usage limit reached|hit your (?:usage )?limit|(?:5-hour|session|weekly|opus) limit reached|rate_limit_error|\\b429\\b",
+    "alsoOnSuccess": true
+  }
+}

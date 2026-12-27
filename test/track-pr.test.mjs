@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-function setup(view, resultText, extraEnv = {}) {
+function setup(view, resultText, extraEnv = {}, extraArgs = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-track-"));
   const log = path.join(dir, "calls.jsonl");
   fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
@@ -20,7 +20,7 @@ process.exit(0);
   fs.chmodSync(path.join(dir, "gh"), 0o755);
   const result = path.join(dir, "result.json");
   fs.writeFileSync(result, JSON.stringify({ result: resultText }));
-  const r = spawnSync("node", [path.join(root, "bin/track-pr.mjs"), "--repo", "o/r", "--result", result, "--issue", "12", "--model", "sonnet"], {
+  const r = spawnSync("node", [path.join(root, "bin/track-pr.mjs"), "--repo", "o/r", "--result", result, "--issue", "12", "--model", "sonnet", ...extraArgs], {
     encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: "", ...extraEnv },
   });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -50,4 +50,10 @@ test("with an App token: AIQ_LOGIN names the bot, and its GraphQL comment login 
   assert.equal(r.status, 0, r.stderr);
   assert.ok(!calls.some((c) => c[0] === "api" && c[1] === "user"), "an installation token can't call GET /user");
   assert.ok(!calls.some((c) => c[1] === "comment"), "the bot's own marker is recognised; no second one");
+});
+
+test("the origin marker names the agent when the job did", () => {
+  const { calls } = setup({ state: "OPEN", labels: [], comments: [] }, "RESULT: PARKED https://github.com/o/r/pull/9", {}, ["--agent", "codex"]);
+  const c = calls.find((x) => x[1] === "comment");
+  assert.match(c[c.indexOf("--body") + 1], /<!-- aiq:origin issue=12 agent=codex model=sonnet -->/);
 });
