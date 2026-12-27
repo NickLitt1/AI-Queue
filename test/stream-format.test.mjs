@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { decideStatus, formatEvent, guard, isCalendarDate, parseResultLine, redact, fmtDuration, plural, today } from "../lib/stream-format.mjs";
+import { decideStatus, formatEvent, guard, isCalendarDate, parseHumanCategories, isHumanCategory, parseResultLine, redact, fmtDuration, plural, today } from "../lib/stream-format.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -184,6 +184,59 @@ test("Grok: a token in a command's byte-array output is redacted from the log, t
     assert.equal(text.match(/REDACTED:github-token/g).length >= 3, true);
   }
   assert.match(r.stdout, /┆ exit: 0\n┆ line one\n/);
+});
+
+// Issue #53: Needs human only for a person step; waits are read from explicit tags only.
+test("decideStatus: dependency and infra waits go to Blocked/Time gated; only person categories are Needs human", () => {
+  const ok = (result) => ({ type: "result", subtype: "success", is_error: false, result });
+  const people = ["go", "secret", "prod-write", "hand-merge", "decision"];
+  const d = (text, humanCategories = people) => decideStatus({ agentExit: 0, resultEvent: ok(text), today: "2026-12-25", humanCategories });
+  // A PR that waits on another issue's PR.
+  assert.equal(d("RESULT: PARKED #12 waits on #34").status, "In review");
+  assert.equal(d("RESULT: PARTIAL PR open, blocked-by=#34").status, "Blocked");
+  assert.equal(d("RESULT: PARTIAL PR open, waits on #34").status, "Blocked");
+  assert.equal(d("RESULT: BLOCKED starts after #34").status, "Blocked");
+  // Infra and date waits, by explicit tag.
+  const w = d("RESULT: PARTIAL CI run has not started wait=infra");
+  assert.equal(w.status, "Blocked");
+  assert.match(w.why, /wait=infra/);
+  assert.equal(d("RESULT: PARTIAL out of runs wait=quota").status, "Blocked");
+  const g = d("RESULT: PARTIAL waiting for the billing reset wait=quota gated-until=2027-01-01");
+  assert.equal(g.status, "Time gated");
+  assert.equal(g.gatedUntil, "2027-01-01");
+  assert.equal(d("RESULT: PARTIAL waiting for the reset wait=quota gated-until=2026-12-01").status, "Blocked");
+  assert.equal(d("RESULT: PARTIAL waiting for the reset gated-until=2027-01-01").status, "Needs human");
+  // Unexplained PARTIAL stays with a person.
+  assert.equal(d("RESULT: PARTIAL tests").status, "Needs human");
+  // Everyday words in the reason are not wait tags (review on #56).
+  for (const line of [
+    "RESULT: PARTIAL pick window lock test still fails",
+    "RESULT: PARTIAL score reset on week rollover not handled yet",
+    "RESULT: PARTIAL slate page renders but standings wrong",
+    "RESULT: PARTIAL quota page shows the wrong period",
+    "RESULT: PARTIAL the await=infra helper is half done",
+    "RESULT: PARTIAL see issue #34 for the design",
+  ]) {
+    assert.equal(d(line).status, "Needs human", line);
+  }
+  // A tag outside the person categories is not a person step.
+  const notPerson = d("RESULT: BLOCKED CI run never started needs-human=infra");
+  assert.equal(notPerson.status, "Blocked");
+  assert.match(notPerson.why, /needs-human=infra is not a person category/);
+  const goOff = d("RESULT: BLOCKED CI run never started needs-human=go", ["secret", "hand-merge"]);
+  assert.equal(goOff.status, "Blocked");
+  assert.match(goOff.why, /needs-human=go is not a person category/);
+  assert.equal(d("RESULT: BLOCKED ready to ship needs-human=go").status, "Needs human");
+  assert.equal(d("RESULT: BLOCKED merge it needs-human=hand-merge").status, "Needs human");
+  // No list: any category is a person step (today's behaviour).
+  assert.equal(d("RESULT: BLOCKED CI never started needs-human=go", null).status, "Needs human");
+});
+
+test("parseHumanCategories / isHumanCategory", () => {
+  assert.deepEqual(parseHumanCategories("Secret, hand-merge\ndecision"), ["secret", "hand-merge", "decision"]);
+  assert.equal(parseHumanCategories(""), null);
+  assert.ok(isHumanCategory("go", null));
+  assert.ok(!isHumanCategory("go", ["secret"]));
 });
 
 test("redact: a colour code right before a token doesn't hide it", () => {
