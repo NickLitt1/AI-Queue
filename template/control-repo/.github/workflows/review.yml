@@ -56,6 +56,7 @@ jobs:
       agent: ${{ inputs.agent }}
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
+      owner_app_owner: ${{ vars.AIQ_OWNER_APP_OWNER }}
       timeout_minutes: 50
       runner_labels: >-
         ${{ vars.AIQ_REVIEW_RUNNER_LABELS
@@ -65,3 +66,5 @@ jobs:
     secrets:
       app_id: ${{ secrets.AIQ_APP_ID }}
       app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}
+      owner_app_id: ${{ secrets.AIQ_OWNER_APP_ID }}
+      owner_app_private_key: ${{ secrets.AIQ_OWNER_APP_PRIVATE_KEY }}
