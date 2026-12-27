@@ -178,6 +178,10 @@ test("watch-prs looks up runs before PRs, finds a job by its id, and waits when 
   // A run that only the second look finds counts too; both looks follow a run's own order.
   assert.equal(watchWith({ runs: ["", `review [${id}]`] }, [lost]).dispatches.length, 0);
   assert.deepEqual(w.calls.flatMap((c) => /actions\/runs\?status=(\w+)/.exec(c[1])?.[1] ?? []).slice(0, 5), ["requested", "waiting", "pending", "queued", "in_progress"]);
+  // Another PR's second look doesn't lose a job that ended after its own PR was read.
+  const other = pr({ number: 4, url: "https://github.com/o/r/pull/4", comments: lost.comments });
+  const two = watchWith({ runs: [`review [${id}]`, ""] }, [other, lost]);
+  assert.deepEqual(two.dispatches.map((c) => field(c, "pr")), ["4"]);
   const blind = watchWith({ runs: "fail" }, [lost]);
   assert.equal(blind.dispatches.length, 0);
   assert.equal(blind.r.status, 1);
@@ -220,6 +224,9 @@ test("agent-job.yml: a reviewer gets the read-only token, and the PR is checked 
   assert.match(step("App token (read-only, for a review)"), /uses: actions\/create-github-app-token@v2\n/);
   assert.match(step("Repo finish hook"), /if: always\(\) && inputs\.review_sha == ''\n/);
   assert.match(step("Pin repo hooks"), /-z "\$REVIEW_SHA" && -f \.github\/ai-queue\/finish\.sh/);
+  // A fix round may run for hours; the job's own token lasts one.
+  assert.match(step("Leave the PR to a human"), /steps\.app_late\.outputs\.token/);
+  assert.match(step("App token (new, the job's may have expired)"), /if: always\(\) && startsWith\(inputs\.job_id, 'aiq-review-fix-'\).*steps\.target\.outputs\.auth == 'app'/);
   assert.match(step("Leave the PR to a human"), /startsWith\(inputs\.job_id, 'aiq-review-fix-'\) && contains\(.*Blocked.*Needs human.*steps\.finish\.outputs\.status\)/);
   assert.match(step("Track PR"), /!startsWith\(inputs\.job_id, 'aiq-review-fix-'\)/);
   assert.ok(reviewFixJobId(5, A).startsWith("aiq-review-fix-"));

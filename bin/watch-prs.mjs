@@ -91,7 +91,9 @@ function activeRuns() {
 if (reviewRepos.length) refresh();
 function refresh() {
   try {
-    active = activeRuns();
+    // Adds to the earlier list: a job active then may have ended since, after its PR was read, so its
+    // result isn't in what we hold. It gets its turn on the next tick.
+    active = [...active, ...activeRuns()];
   } catch (e) {
     active = null;
     errors++;

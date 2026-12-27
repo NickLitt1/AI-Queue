@@ -453,10 +453,19 @@ jobs:
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
       # A review's fix round that stops on purpose (BLOCKED) isn't a lost one: the watcher must not run it again.
+      - name: App token (new, the job's may have expired)
+        id: app_late
+        if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status) && steps.target.outputs.auth == 'app'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
       - name: Leave the PR to a human
         if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status)
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app_late.outputs.token }}
           STATUS: ${{ steps.finish.outputs.status }}
           JOB_ID: ${{ inputs.job_id }}
         run: |
