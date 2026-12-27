@@ -13,6 +13,11 @@ and transcripts, and your runners live in **your own private control repo**, mad
 `bin/new-control-repo.sh`. See [docs/architecture.md](docs/architecture.md) for why, and
 [docs/pilot.md](docs/pilot.md) for setup details.
 
+**Runners:** the recommended setup is the hardened mode, [docs/runner-setup.md](docs/runner-setup.md):
+one sudo command per host gives a dedicated no-shell, no-sudo runner user with GitHub App tokens
+and no `gh` login on the host, then `--check` proves it. The plain user-service mode is a quick
+start, not hardened: its jobs can read everything your login user can.
+
 ## Layout
 
 | Path | What |
@@ -33,7 +38,9 @@ and transcripts, and your runners live in **your own private control repo**, mad
 | `bin/finish.mjs`, `lib/needs-human.mjs` | Decides the board column from the `RESULT:` line (`needs-human=` → Needs human, `gated-until=YYYY-MM-DD` → Time gated, other BLOCKED → Blocked), writes the job summary; a run that ends in Needs human leaves one comment on its issue or PR (job id, RESULT line, run link) |
 | `bin/board.mjs` | Sets a single-select field on a Projects board (and, for Time gated runs, the `Gated until` date). The job's final step leaves a future gate in Time gated |
 | `prompts/preamble.md` | Rules every unattended run gets |
-| `runner/install-runner.sh` | Registers a label-only runner as a systemd user service |
+| `runner/install-runner.sh` | Registers a label-only runner. Quick start: a systemd user service. Hardened (`--user <name> --auth app`, `--check`): see [docs/runner-setup.md](docs/runner-setup.md) |
+| `runner/install-runner-hardened.sh`, `runner/git-credential-app.mjs`, `runner/gh-wrapper.sh` | Hardened mode: installer and `--check`, GitHub App git credential helper, `gh` wrapper |
+| `.github/workflows/runner-from-scratch.yml` (staged at `runner/ci/` until a maintainer moves it), `test/stub-github.mjs` | CI: the hardened install from scratch on a clean VM, against a stub GitHub |
 
 ## Security
 

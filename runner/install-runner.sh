@@ -16,10 +16,19 @@
 #   existing local clones the git cache may be seeded from on first use (read only).
 # - Needs: gh logged in with admin on the repo (for the registration token), curl, tar, systemd --user.
 #
+# This is the quick-start mode, NOT hardened: jobs run as you and can read everything you can. The
+# recommended setup is the hardened mode (a dedicated runner user and GitHub App tokens, run with
+# sudo): `install-runner.sh --user <name> --auth app ...` and `--check`. See docs/runner-setup.md.
+#
 # Unit name: aiq-runner-<name>.service. Stop = the runner goes offline (a job in progress is
 # cancelled). To drain instead (finish the current job, take no new ones), remove the runner's label:
 #   gh api -X DELETE repos/OWNER/REPO/actions/runners/<id>/labels/<label>
 set -euo pipefail
+
+# Hardened mode (--user / --check / --print-env) lives in runner/install-runner-hardened.sh.
+for a in "$@"; do
+  case "$a" in --user|--check|--print-env) exec bash "$(cd "$(dirname "$0")" && pwd)/install-runner-hardened.sh" "$@" ;; esac
+done
 
 REPO="" NAME="" LABELS="claude-agent" DIR="" WORK="" PATH_PREPEND="" VERSION="" DRY=0 CACHE_DIR="" SEEDS=""
 while [[ $# -gt 0 ]]; do
@@ -34,7 +43,7 @@ while [[ $# -gt 0 ]]; do
     --cache-dir) CACHE_DIR="$2"; shift 2 ;;
     --git-seeds) SEEDS="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "install-runner: unknown argument $1" >&2; exit 2 ;;
   esac
 done

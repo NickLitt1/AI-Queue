@@ -75,6 +75,9 @@ runner governor makes no GitHub call; the `watch` job applies its runner labels 
 
 ### 2. Runner
 
+Recommended: the hardened mode in [runner-setup.md](runner-setup.md) (a dedicated runner user,
+GitHub App tokens, no `gh` login on the host). The quick start below runs jobs as your own user.
+
 On the host that will run agents, logged in as the user whose Claude Code login and git credentials
 the agent should use:
 
