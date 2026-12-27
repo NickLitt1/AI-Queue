@@ -35,6 +35,11 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_WATCH_REPOS` | Repos the CI-wake watcher covers (default `AIQ_ALLOWED_REPOS`); leave out a repo with its own fix-round dispatcher |
 | `AIQ_CONTROL_LABELS` | JSON runner labels for the watcher (default `["aiq-control"]`) |
 | `AIQ_MAX_FIX_ROUNDS` | Fix rounds per PR before it's handed to a human (default 3) |
+| `AIQ_REVIEW_REPOS` | Repos whose PRs are reviewed until clear (see Reviews). Empty = off |
+| `AIQ_BOT_LOGIN` | Your GitHub App's login, e.g. `my-app[bot]`. Needed for reviews when `AIQ_APP_ID` is set, so the watcher trusts what jobs post |
+| `AIQ_REVIEW_AGENT`, `AIQ_REVIEW_MODEL` | Who reviews (default: Claude, its default model) |
+| `AIQ_REVIEW_RUNNER_LABELS` | JSON runner labels for reviews, e.g. `["review-agent"]` (default: that agent's runners) |
+| `AIQ_MAX_REVIEW_ROUNDS` | Review rounds per PR before it's handed to a human (default 7) |
 
 | Secret | Meaning |
 |---|---|
@@ -58,6 +63,20 @@ a fix round when CI fails or the branch conflicts: at most one round per commit 
 `gh workflow run watch.yml -f dry_run=true` shows what it would do. GitHub's cron is best effort
 (frequent schedules can be delayed for an hour or dropped), so also start it from the runner host:
 `runner/install-watch-timer.sh --repo <this-repo>`.
+
+## Reviews
+
+```sh
+gh variable set AIQ_REVIEW_REPOS -R <this-repo> --body "owner/name"
+gh variable set AIQ_BOT_LOGIN -R <this-repo> --body "my-app[bot]"     # only with a GitHub App
+gh workflow run watch.yml -R <this-repo> -f dry_run=true               # see what it would review
+```
+
+Every open PR in those repos from a branch of the repo itself is reviewed when its CI is green. Findings
+start a fix round, and the new commit is reviewed again, until a round is clear. Each round is a full
+agent job, so it uses your AI limits. Label a PR `ai-queue-off` to leave it alone. Nothing is merged.
+Leave out a repo that has its own review loop.
+Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#reviews).
 
 ## Runners
 
