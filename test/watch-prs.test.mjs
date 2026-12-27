@@ -83,3 +83,21 @@ test("give-up moves the item on the repo's own board from --projects", () => {
   assert.equal(view[2], "3");
   assert.equal(watch(g, "--repos", "o/r", "--projects", "[1]").status, 1);
 });
+
+test("a fix round goes back to the agent that opened the PR, and names it only when the marker does", () => {
+  const run = (marker) => {
+    const g = fakeGh({ "o/r": [failing(5, [{ author: { login: "me" }, body: marker }])] });
+    const r = watch(g, "--repos", "o/r");
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return g.calls().find((c) => c[0] === "workflow");
+  };
+  let c = run("<!-- aiq:origin issue=42 agent=codex model=vendor/m-1:x -->");
+  assert.ok(c.includes("agent=codex") && c.includes("model=vendor/m-1:x") && c.includes("issue=42"), c.join(" "));
+  // No model named: the agent's own default, not the watcher's Claude one. No issue: still the same agent.
+  c = run("<!-- aiq:origin issue=none agent=codex model=default -->");
+  assert.ok(c.includes("agent=codex") && c.includes("model=") && c.includes("issue="), c.join(" "));
+  // Markers from before `agent`, on control repos whose agent.yml may not have that input.
+  c = run("<!-- aiq:origin issue=42 model=grok -->");
+  assert.ok(c.includes("model=grok") && !c.some((x) => x.startsWith("agent=")), c.join(" "));
+  assert.ok(run("<!-- aiq:origin issue=42 model=default -->").includes("model=sonnet"));
+});

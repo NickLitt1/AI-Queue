@@ -160,6 +160,6 @@ test("every other model still runs Claude, with the prompt on stdin", () => {
 test("a logged-out Grok fails the job, and finish.mjs says why", () => {
   const { r, dir } = launch({ AIQ_MODEL: "grok" }, '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["Not signed in. To authenticate without a browser, run: grok login --device-code"]}', 1);
   assert.equal(r.status, 1);
-  const f = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "1", "--result", path.join(dir, "out/result.json"), "--model", "grok"], { encoding: "utf8", env: { ...baseEnv, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" } });
+  const f = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "1", "--result", path.join(dir, "out/result.json"), "--agent", "grok"], { encoding: "utf8", env: { ...baseEnv, GITHUB_OUTPUT: "", GITHUB_STEP_SUMMARY: "" } });
   assert.match(f.stdout, /finish: Failed \(Grok is not logged in/);
 });

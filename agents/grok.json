@@ -1,0 +1,23 @@
+{
+  "label": "Grok",
+  "command": [
+    "grok", "--prompt-file", "{prompt_file}", "--output-format", "streaming-messages-json",
+    "--always-approve", "--trust", "--no-auto-update", "--no-plan", "--no-memory",
+    "--disallowed-tools", "ask_user_question,send_feedback,scheduler_create,scheduler_delete,scheduler_list,workflow,image_gen,image_edit,image_to_video,reference_to_video"
+  ],
+  "prompt": "file",
+  "output": "grok-json",
+  "model": { "args": ["--model", "{model}"] },
+  "impliedBy": "^grok(-|$)",
+  "resume": ["--resume", "{session}"],
+  "noMcp": {
+    "args": ["--deny", "MCPTool(*)"],
+    "env": { "GROK_CLAUDE_MCPS_ENABLED": "0", "GROK_CURSOR_MCPS_ENABLED": "0" }
+  },
+  "noSkills": { "env": { "GROK_CLAUDE_SKILLS_ENABLED": "0", "GROK_CURSOR_SKILLS_ENABLED": "0" } },
+  "login": { "fix": "grok login --device-code, or XAI_API_KEY in ~/.config/ai-queue/runner.env" },
+  "failures": {
+    "login": "not signed in|grok login|XAI_API_KEY|invalid api key|\\b401\\b",
+    "limit": "(?:usage|rate|weekly|monthly) limit|too many requests|out of credits|\\b429\\b"
+  }
+}

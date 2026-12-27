@@ -102,20 +102,30 @@ A target repo can shape its jobs without changing AI-Queue:
   `restored`, `installed` or `none`).
 - `.github/ai-queue/finish.sh`: runs after the job (copied before the agent starts, so the agent
   can't change it), with `AIQ_STATUS` (board column), `AIQ_VERDICT`, `AIQ_REASON`, `AIQ_JOB_ID`,
-  `AIQ_SKILL`, `AIQ_ISSUE`, `AIQ_PR`, `AIQ_MODEL`, `AIQ_SESSION_ID`, `AIQ_RESULT_FILE`, `AIQ_RUN_URL`,
+  `AIQ_SKILL`, `AIQ_ISSUE`, `AIQ_PR`, `AIQ_AGENT`, `AIQ_MODEL`, `AIQ_SESSION_ID`, `AIQ_RESULT_FILE`, `AIQ_RUN_URL`,
   `AIQ_STARTED_AT`, `AIQ_ENDED_AT`. For a repo's own bookkeeping, such as a job-status row its
   dispatchers read. Failures are warnings.
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 
-## Claude or Grok
+## Which agent runs
 
-The model picks the CLI (`bin/run-agent.sh`): `grok` (Grok Build's default model) or `grok-<version>`
-runs Grok Build, anything else Claude Code. Both get the same prompt, log, transcript, `RESULT:` line
-and board moves, and a PR's fix rounds use the model that opened it.
+The `agent` input names an agent file: `claude` (the default) and `grok` are built in, and a control
+repo adds others in its `agents/` folder. [agents.md](agents.md) has the format and the steps. All get
+the same prompt, log, transcript, `RESULT:` line and board moves, and a PR's fix rounds use the agent
+and model that opened it. `model` is passed to that agent; empty means its default.
 
-In a control repo, `-f model=grok` jobs go to `AIQ_GROK_RUNNER_LABELS` (default `["grok-agent"]`),
-so they only reach hosts set up for Grok. To set one up, as the runner's user:
+A job with a `model` and no `agent` runs on the built-in agent that model belongs to (`opus` → Claude,
+`grok` or `grok-<version>` → Grok), so callers from before `agent` existed keep working. Any other
+model name without an agent is an error.
+
+In a control repo, an agent's jobs go to runners labelled `<agent>-agent` (`AIQ_RUNNER_LABELS` and
+`AIQ_GROK_RUNNER_LABELS` override that for Claude and Grok), so they only reach hosts set up for it.
+
+Agent files come from the control repo, never the target repo: an agent file is a command the runner
+host executes, and agents can write to the target repo.
+
+To set up a Grok host, as the runner's user:
 
 1. Install Grok Build, then `grok login --device-code`, or put `XAI_API_KEY=...` in
    `~/.config/ai-queue/runner.env` (mode 600) and restart the runner. A stored login wins over the key.
