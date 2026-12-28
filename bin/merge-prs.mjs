@@ -49,17 +49,31 @@ const get = (path) => JSON.parse(gh(["api", path]));
 const all = (path, jq = ".[]") => gh(["api", `${path}${path.includes("?") ? "&" : "?"}per_page=100`, "--paginate", "--jq", `${jq} | tojson`])
   .split("\n").filter(Boolean).map((l) => JSON.parse(l));
 
-/** Reads what decideMerge() needs, the PR itself last: its head, labels and state are then the newest. */
+const reviewsOf = (repo, n) => all(`repos/${repo}/pulls/${n}/reviews`);
+/** Reads what decideMerge() needs. The reviews and the PR itself come last: a new objection, label or commit then still counts. */
 function read(repo, pr) {
   const sha = pr.head.sha;
   const files = all(`repos/${repo}/pulls/${pr.number}/files`);
   const checkRuns = all(`repos/${repo}/commits/${sha}/check-runs`, ".check_runs[]");
   const statuses = all(`repos/${repo}/commits/${sha}/status`, ".statuses[]");
   const behindBy = get(`repos/${repo}/compare/${encodeURIComponent(pr.base.ref)}...${sha}`).behind_by;
-  return { files, checkRuns, statuses, behindBy, pr: get(`repos/${repo}/pulls/${pr.number}`) };
+  const reviews = reviewsOf(repo, pr.number);
+  return { files, checkRuns, statuses, behindBy, reviews, pr: get(`repos/${repo}/pulls/${pr.number}`) };
 }
 
 let errors = 0;
+function warn(where, e) {
+  errors++;
+  console.log(`::warning title=Auto-merge::${where}: ${String(e.message).replace(/\r?\n/g, " ")}`);
+}
+/** One PR that can't be read or merged must not hold up the others; the run still ends red. */
+function onePr(repo, pr, fn) {
+  try {
+    fn();
+  } catch (e) {
+    warn(`${repo}#${pr.number}`, e);
+  }
+}
 for (const repo of repos) {
   const say = (pr, text) => console.log(`merge-prs: ${repo}#${pr.number}: ${text}`);
   try {
@@ -68,33 +82,42 @@ for (const repo of repos) {
     for (const pr of all(`repos/${repo}/pulls?state=open&sort=created&direction=asc`)) {
       const hold = basicHold(pr, { reviewer });
       if (hold) { say(pr, `skip (${hold})`); continue; }
-      const a = approval(all(`repos/${repo}/pulls/${pr.number}/reviews`), pr.head.sha, { reviewer });
-      if (a.approved) { candidates.push(pr); continue; }
-      say(pr, `skip (${a.reason})`);
-      // Updated a moment ago: its CI and review are under way, so let it go first.
-      if (a.stale && !updating && Date.now() - Date.parse(get(`repos/${repo}/commits/${pr.head.sha}`).commit.committer.date) < UPDATE_TURN_MS) updating = pr;
+      onePr(repo, pr, () => {
+        const a = approval(reviewsOf(repo, pr.number), pr.head.sha, { reviewer });
+        if (a.approved) return candidates.push(pr);
+        say(pr, `skip (${a.reason})`);
+        // Updated a moment ago: its CI and review are under way, so let it go first.
+        if (a.stale && !updating && Date.now() - Date.parse(get(`repos/${repo}/commits/${pr.head.sha}`).commit.committer.date) < UPDATE_TURN_MS) updating = pr;
+      });
     }
     let behind = null;
     let merged = false;
     for (const listed of candidates) {
-      const facts = read(repo, listed);
-      const { pr } = facts;
-      const hold = pr.head.sha !== listed.head.sha ? "it just got a new commit" : basicHold(pr, { reviewer });
-      const d = hold ? { action: "wait", reason: hold } : decideMerge({ ...facts, holdPaths });
-      if (d.action === "wait") { say(pr, `wait (${d.reason})`); continue; }
-      if (d.action === "update") { say(pr, d.reason); behind ??= pr; continue; }
-      say(pr, `${live ? "merging" : "would merge"} ${pr.head.sha.slice(0, 8)} (${d.reason})`);
-      if (live) gh(["api", "-X", "PUT", `repos/${repo}/pulls/${pr.number}/merge`, "-f", "merge_method=squash", "-f", `sha=${pr.head.sha}`, "--silent"]);
-      merged = true;
-      break;
+      onePr(repo, listed, () => {
+        const facts = read(repo, listed);
+        const { pr } = facts;
+        const a = approval(facts.reviews, listed.head.sha, { reviewer });
+        let hold = basicHold(pr, { reviewer });
+        if (!a.approved) hold = a.reason;
+        if (pr.head.sha !== listed.head.sha) hold = "it just got a new commit";
+        const d = hold ? { action: "wait", reason: hold } : decideMerge({ ...facts, holdPaths });
+        if (d.action === "wait") return say(pr, `wait (${d.reason})`);
+        if (d.action === "update") {
+          behind ??= pr;
+          return say(pr, d.reason);
+        }
+        say(pr, `${live ? "merging" : "would merge"} ${pr.head.sha.slice(0, 8)} (${d.reason})`);
+        if (live) gh(["api", "-X", "PUT", `repos/${repo}/pulls/${pr.number}/merge`, "-f", "merge_method=squash", "-f", `sha=${pr.head.sha}`, "--silent"]);
+        merged = true;
+      });
+      if (merged) break;
     }
     if (merged || !behind) continue;
     if (updating) { say(behind, `wait (#${updating.number} was just updated and goes first)`); continue; }
     say(behind, `${live ? "updating" : "would update"} its branch; CI and the review run again`);
     if (live) gh(["api", "-X", "PUT", `repos/${repo}/pulls/${behind.number}/update-branch`, "-f", `expected_head_sha=${behind.head.sha}`, "--silent"]);
   } catch (e) {
-    errors++;
-    console.log(`::warning title=Auto-merge::${repo}: ${String(e.message).replace(/\r?\n/g, " ")}`);
+    warn(repo, e);
   }
 }
 if (errors) process.exit(1);
