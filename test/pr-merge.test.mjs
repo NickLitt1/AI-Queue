@@ -122,9 +122,9 @@ function run(script, args, { prs = [], fail = "", env = {} } = {}) {
   fs.writeFileSync(path.join(dir, "prs"), JSON.stringify(prs));
   fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
 const fs=require("fs"),a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
-if(a.includes("-X"))process.exit(0);
-const u=a[1],P=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, "prs"))},"utf8")),fail=${JSON.stringify(fail)};
+const u=a.find((x)=>x.startsWith("repos/")),P=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, "prs"))},"utf8")),fail=${JSON.stringify(fail)};
 if(fail&&u.includes(fail)){console.error("HTTP 500");process.exit(1)}
+if(a.includes("-X"))process.exit(0);
 const lines=(l)=>{for(const x of l)console.log(JSON.stringify(x))};
 const by=(k)=>P.find((p)=>u.includes(k(p)));
 if(/\\/pulls\\?/.test(u))lines(P.map((p)=>p.pr));
@@ -181,10 +181,12 @@ test("merge-prs sees an objection that came in while it was checking", () => {
   assert.match(m.r.stdout, /#2: wait \(human asked for changes\)/);
 });
 
-test("merge-prs: one PR it can't read doesn't hold up the others, but the run fails", () => {
-  const m = merge([cleared(2), cleared(3)], undefined, { fail: "/pulls/2/files" });
-  assert.match(m.writes[0][3], /pulls\/3\/merge$/);
-  assert.equal(m.r.status, 1);
+test("merge-prs: one PR that can't be read or merged doesn't hold up the others, but the run fails", () => {
+  for (const fail of ["/pulls/2/reviews", "/pulls/2/files", "/pulls/2/merge"]) {
+    const m = merge([cleared(2), cleared(3)], undefined, { fail });
+    assert.match(m.writes.at(-1)[3], /pulls\/3\/merge$/, fail);
+    assert.equal(m.r.status, 1, fail);
+  }
 });
 
 test("merge-prs updates one approved PR that is behind, and gives it time before the next", () => {
