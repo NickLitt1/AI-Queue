@@ -128,7 +128,7 @@ if(fail&&u.includes(fail)){console.error("HTTP 500");process.exit(1)}
 const lines=(l)=>{for(const x of l)console.log(JSON.stringify(x))};
 const by=(k)=>P.find((p)=>u.includes(k(p)));
 if(/\\/pulls\\?/.test(u))lines(P.map((p)=>p.pr));
-else if(/\\/reviews/.test(u))lines(by((p)=>"/pulls/"+p.pr.number+"/").reviews);
+else if(/\\/reviews/.test(u)){const p=by((p)=>"/pulls/"+p.pr.number+"/"),n=fs.readFileSync(${JSON.stringify(log)},"utf8").split("/pulls/"+p.pr.number+"/reviews").length-1;lines(n>1&&p.later||p.reviews)}
 else if(/\\/files/.test(u))lines(by((p)=>"/pulls/"+p.pr.number+"/").files||[{filename:"lib/x.mjs"}]);
 else if(/check-runs/.test(u))lines(by((p)=>p.pr.head.sha).runs||[${JSON.stringify(ok)}]);
 else if(/\\/status/.test(u))lines([]);
@@ -172,6 +172,19 @@ test("merge-prs looks at the PR again right before merging", () => {
   for (const now of [nth(2, { labels: [{ name: "hold" }] }), nth(2, { head: { sha: B, repo } }), nth(2, { state: "closed" })]) {
     assert.equal(merge([cleared(2, { now })]).writes.length, 0);
   }
+});
+
+test("merge-prs sees an objection that came in while it was checking", () => {
+  const sha = "2".repeat(40);
+  const m = merge([cleared(2, { later: [review("APPROVED", sha), review("CHANGES_REQUESTED", sha, "human")] })]);
+  assert.equal(m.writes.length, 0);
+  assert.match(m.r.stdout, /#2: wait \(human asked for changes\)/);
+});
+
+test("merge-prs: one PR it can't read doesn't hold up the others, but the run fails", () => {
+  const m = merge([cleared(2), cleared(3)], undefined, { fail: "/pulls/2/files" });
+  assert.match(m.writes[0][3], /pulls\/3\/merge$/);
+  assert.equal(m.r.status, 1);
 });
 
 test("merge-prs updates one approved PR that is behind, and gives it time before the next", () => {

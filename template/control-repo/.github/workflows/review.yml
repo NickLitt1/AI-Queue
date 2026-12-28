@@ -96,6 +96,7 @@ jobs:
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
           permission-pull-requests: write
+      # If you run your own copy of AI-Queue, name it here as in `uses:` above.
       - name: Fetch AI-Queue scripts
         uses: actions/checkout@v4
         with:
