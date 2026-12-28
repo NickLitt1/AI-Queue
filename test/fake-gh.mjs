@@ -19,6 +19,12 @@ if (a[0] === "api" && a[1] === "graphql") {
     process.stdout.write(out);
     process.exit(0);
   }
+  // GitHub's own rule: a project's owner is an interface without `login`; ask per type.
+  if (/owner\s*\{\s*login/.test(a.join(" "))) {
+    process.stderr.write("gh: Field 'login' doesn't exist on type 'ProjectV2Owner'");
+    fs.writeFileSync(file, JSON.stringify(st));
+    process.exit(1);
+  }
   const url = (a.find((x) => x.startsWith("url=")) ?? "").slice(4);
   const item = (st.items ?? []).find((i) => i.url === url);
   const project = st.projects[0];

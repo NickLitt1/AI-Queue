@@ -88,7 +88,7 @@ function readGate() {
   const on = /\/pull\/\d+\/?$/.test(url) ? "PullRequest" : "Issue";
   const q = `query($url:URI!,$field:String!,$gate:String!){
     resource(url:$url){ ... on ${on} { projectItems(first:100){ nodes{
-      project{ number owner{ login } }
+      project{ number owner{ ... on Organization { login } ... on User { login } } }
       column: fieldValueByName(name:$field){ ... on ProjectV2ItemFieldSingleSelectValue { name } }
       gate: fieldValueByName(name:$gate){ ... on ProjectV2ItemFieldDateValue { date } }
     } } } } }`;
