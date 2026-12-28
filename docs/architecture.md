@@ -168,13 +168,44 @@ To start a PR over, comment `/ai-queue restart` on it, as a login the watcher tr
 - **The reviewer can't change the PR** through the token it gets with a GitHub App: that one is read-only.
   On a host with its own `gh` or git login (or the hardened mode's App key) that is a guard against
   mistakes, not a wall: the prompt is what stops it. The repo's `finish.sh` hook doesn't run for reviews.
-- **A clear round is advice.** Nothing merges on it. An agent that can comment as your App could write the
-  marker the watcher reads, so don't build auto-merge on it as it is.
+- **A clear round is advice.** Its comment proves nothing: an agent that can comment as your App could write
+  the marker the watcher reads. Auto-merge needs a real approval instead (next section).
 - **The reviewer** is `AIQ_REVIEW_AGENT` / `AIQ_REVIEW_MODEL`: a different agent or a stronger model than the
   one that writes finds more. It must be Claude or Grok (a `text` agent keeps only its last lines).
   `AIQ_REVIEW_RUNNER_LABELS` gives reviews runners of their own.
 - **Markers:** the loop's state is in PR comments (`aiq:review`, `aiq:reviewed`, `aiq:fix`, `aiq:stopped`), trusted only
   from the watcher's login and `AIQ_BOT_LOGIN`.
+
+## Auto-merge
+
+Off unless `AIQ_MERGE_REPOS` names a repo, and it only logs until `AIQ_MERGE_MODE` is `live`. The `watch` job
+then runs `bin/merge-prs.mjs` after the review loop. It squash-merges a PR, pinned to the commit it checked,
+when all of this holds:
+
+- the reviewer App (`AIQ_REVIEWER_LOGIN`) approved exactly the head commit, and that is its last word;
+- nobody else's last review asks for changes;
+- every check passed, at least one of them really ran, and there are no conflicts;
+- the branch has everything that is on the default branch;
+- it is a branch of the repo itself, not a draft, and its base is the default branch;
+- it has no label `hold`, `hold-…`, `do-not-merge` or `ai-queue-off`;
+- it touches no `.github` folder, no path in `AIQ_MERGE_HOLD_PATHS`, and, in AI-Queue itself, none of the
+  files that decide merges. Those PRs wait for a human.
+
+What can't be read counts as a no.
+
+- **Where the approval comes from:** `review.yml` has a second job, `verdict`, that records the round's result
+  as the reviewer App's approval or request for changes. It runs on a GitHub machine, so the App's key never
+  reaches a runner host. A round uses about one GitHub Actions minute for it.
+- **What it doesn't protect against:** the verdict itself comes from the runner host, and the merge uses the
+  watcher's login. An agent that can start workflows in the control repo, or use a host `gh` login that can
+  merge, doesn't need to fake anything. So use hardened mode, and don't install the agents' App on the control
+  repo.
+- **PRs that are behind:** the watcher merges the default branch into the oldest approved one. CI and the review
+  then run again on the new commit, which costs a review round per PR that has to catch up. The others wait
+  up to 2 hours for it.
+- **One step per repo and run:** a merge changes what the next PR has to be up to date with.
+- **No approval though the round was clear?** Look at the `verdict` job. Then comment `/ai-queue restart` on the
+  PR to have it reviewed again.
 
 ## Pace: decided at dispatch, shown on the board
 

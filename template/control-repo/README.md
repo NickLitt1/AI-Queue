@@ -40,6 +40,10 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_BOT_LOGIN` | Your GitHub App's login, e.g. `my-app[bot]`. Needed for reviews when `AIQ_APP_ID` is set, so the watcher trusts what jobs post. With a second App, both logins, comma-separated |
 | `AIQ_REVIEW_AGENT`, `AIQ_REVIEW_MODEL` | Who reviews (default: Claude, its default model) |
 | `AIQ_REVIEW_RUNNER_LABELS` | JSON runner labels for reviews, e.g. `["review-agent"]` (default: that agent's runners) |
+| `AIQ_MERGE_REPOS` | Repos whose approved PRs are merged (see Auto-merge). Empty = off |
+| `AIQ_MERGE_MODE` | `live` merges. Anything else only logs what it would merge |
+| `AIQ_REVIEWER_LOGIN` | The reviewer App's login, e.g. `my-reviewer[bot]`. Needed for auto-merge |
+| `AIQ_MERGE_HOLD_PATHS` | More paths a human merges, e.g. `infra/,Dockerfile` (one that ends in `/` is a folder) |
 | `AIQ_MAX_REVIEW_ROUNDS` | Review rounds per PR before it's handed to a human (default 7) |
 
 | Secret | Meaning |
@@ -76,9 +80,33 @@ gh workflow run watch.yml -R <this-repo> -f dry_run=true               # see wha
 
 Every open PR in those repos from a branch of the repo itself is reviewed when its CI is green. Findings
 start a fix round, and the new commit is reviewed again, until a round is clear. Each round is a full
-agent job, so it uses your AI limits. Label a PR `ai-queue-off` to leave it alone. Nothing is merged.
+agent job, so it uses your AI limits. Label a PR `ai-queue-off` to leave it alone. Nothing is merged
+unless you turn on auto-merge.
 Leave out a repo that has its own review loop.
 Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#reviews).
+
+## Auto-merge
+
+Off by default. It squash-merges a PR once a **second GitHub App**, the reviewer, approved its exact last
+commit, CI is green and the branch is up to date. A separate App is the point: agents can post as the first
+one, so its comments prove nothing.
+
+1. Create the App with one repository permission, Pull requests: read and write. Install it on the target
+   repos only, not on this one.
+2. Here, under Settings → Environments, create `ai-queue-reviewer`, allow only the `main` branch, and add the
+   secrets `AIQ_REVIEWER_APP_ID` and `AIQ_REVIEWER_APP_PRIVATE_KEY` to it. (If your plan has no environments
+   for private repos, use repo secrets.)
+3. Set the variables. It only logs until the last one:
+
+```sh
+gh variable set AIQ_REVIEWER_LOGIN -R <this-repo> --body "my-reviewer[bot]"
+gh variable set AIQ_MERGE_REPOS -R <this-repo> --body "owner/name"      # also in AIQ_REVIEW_REPOS
+gh workflow run watch.yml -R <this-repo> -f dry_run=true                 # "would merge ..."
+gh variable set AIQ_MERGE_MODE -R <this-repo> --body live
+```
+
+PRs that touch a `.github` folder always wait for you, and so does one labelled `hold` or `do-not-merge`.
+Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#auto-merge).
 
 ## Runners
 

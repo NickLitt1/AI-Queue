@@ -65,3 +65,5 @@ const v = readVerdict(text);
 if (!v) die("the review didn't end with `RESULT: PASS review=CLEAR` or `review=CHANGES`; nothing posted");
 post(reviewComment({ ...v, sha, round, runUrl: arg("--run-url") }));
 console.log(`post-review: ${repo}#${pr} round ${round}: ${v.verdict}`);
+// For review.yml's verdict job, which records it as the reviewer App.
+if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `review=${v.verdict.toLowerCase()}\n`);
