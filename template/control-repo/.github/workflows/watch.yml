@@ -39,6 +39,12 @@ jobs:
       review_agent: ${{ vars.AIQ_REVIEW_AGENT }}
       review_model: ${{ vars.AIQ_REVIEW_MODEL }}
       trusted_logins: ${{ vars.AIQ_BOT_LOGIN }}
+      # Auto-merge (README, "Auto-merge"): off until AIQ_MERGE_REPOS names a repo, and it only logs
+      # until AIQ_MERGE_MODE is live.
+      merge_repos: ${{ vars.AIQ_MERGE_REPOS }}
+      merge_mode: ${{ vars.AIQ_MERGE_MODE }}
+      merge_reviewer: ${{ vars.AIQ_REVIEWER_LOGIN }}
+      merge_hold_paths: ${{ vars.AIQ_MERGE_HOLD_PATHS }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}
       project_number: ${{ vars.AIQ_PROJECT_NUMBER }}
       projects: ${{ vars.AIQ_PROJECTS }}

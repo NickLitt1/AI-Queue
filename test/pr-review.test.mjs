@@ -206,6 +206,18 @@ test("post-review posts a verdict once, and nothing without one", () => {
   }
 });
 
+test("post-review hands the verdict to the next job, only once it is posted", () => {
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aiq-out-")), "out");
+  const go = (result) => {
+    fs.writeFileSync(out, "");
+    run("bin/post-review.mjs", ["--repo", "o/r", "--pr", "5", "--sha", A, "--round", "2", "--exit", "0", "--result", "$DIR/result.json"], { files: { "result.json": { result } }, env: { GITHUB_OUTPUT: out } });
+    return fs.readFileSync(out, "utf8");
+  };
+  assert.equal(go("Fine.\nRESULT: PASS review=CLEAR"), "review=clear\n");
+  assert.equal(go("Bug.\nRESULT: PASS review=CHANGES"), "review=changes\n");
+  assert.equal(go("RESULT: BLOCKED x"), "");
+});
+
 test("post-review --check refuses a fork, a closed PR and an old commit", () => {
   const c = (pull) => run("bin/post-review.mjs", ["--check", "--repo", "o/r", "--pr", "5", "--sha", A], { pull }).r.status;
   const ok = { state: "open", head: { sha: A, repo: { full_name: "O/r" } } };

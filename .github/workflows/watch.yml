@@ -45,6 +45,22 @@ on:
         description: "Comma list of other logins whose PR markers count: the GitHub App agents run as, e.g. my-app[bot]."
         type: string
         default: ""
+      merge_repos:
+        description: "Comma list of repos whose PRs are merged once merge_reviewer approved their head commit, CI is green and they are up to date. Empty = off."
+        type: string
+        default: ""
+      merge_mode:
+        description: "live = merge. Anything else only logs what would be merged."
+        type: string
+        default: ""
+      merge_reviewer:
+        description: "Login of the GitHub App whose approval counts, e.g. my-reviewer[bot]. Not the App agents run as."
+        type: string
+        default: ""
+      merge_hold_paths:
+        description: "Comma list of paths a human merges, besides any .github folder. One that ends in / is a folder."
+        type: string
+        default: ""
       project_owner:
         type: string
         default: ""
@@ -123,6 +139,22 @@ jobs:
             --review-repos "$REVIEW_REPOS" --review-workflow "$REVIEW_WORKFLOW" --max-review-rounds "$MAX_REVIEW_ROUNDS" \
             --review-agent "$REVIEW_AGENT" --review-model "$REVIEW_MODEL" --trust "$TRUST" \
             --project-owner "$P_OWNER" --project-number "$P_NUMBER" --projects "$P_MAP" --field "$P_FIELD" $DRY
+
+      - name: Merge cleared PRs
+        if: ${{ !cancelled() && inputs.merge_repos != '' }}
+        env:
+          MERGE_REPOS: ${{ inputs.merge_repos }}
+          MODE: ${{ inputs.merge_mode }}
+          REVIEWER: ${{ inputs.merge_reviewer }}
+          WRITERS: ${{ inputs.trusted_logins }}
+          HOLD_PATHS: ${{ inputs.merge_hold_paths }}
+          # AI-Queue code only. Empty when unset: the host's gh login.
+          GH_TOKEN: ${{ secrets.board_token }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          # shellcheck disable=SC2086  # $DRY is empty or one flag
+          node aiq/bin/merge-prs.mjs --repos "$MERGE_REPOS" --mode "$MODE" --reviewer "$REVIEWER" --writers "$WRITERS" \
+            --hold-paths "$HOLD_PATHS" $DRY
 
       - name: Move finished items to Done
         if: ${{ !cancelled() && inputs.project_owner != '' }}

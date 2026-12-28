@@ -42,6 +42,7 @@ To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-wi
 | `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
 | `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
 | `.github/workflows/watch.yml` | Reusable CI wake: fix rounds for failing or conflicting agent PRs |
+| `bin/merge-prs.mjs`, `bin/submit-review.mjs`, `lib/pr-merge.mjs` | Auto-merge (off by default): merge what the reviewer App approved |
 | `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
 | `lib/pr-review.mjs`, `bin/post-review.mjs` | Review loop: review, fix, review again until clear ([docs/architecture.md](docs/architecture.md#reviews)) |
 | `runner/install-watch-timer.sh` | systemd timer that starts the watcher every 10 min (GitHub cron is best effort) |

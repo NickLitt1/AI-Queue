@@ -68,3 +68,48 @@ jobs:
       app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}
       owner_app_id: ${{ secrets.AIQ_OWNER_APP_ID }}
       owner_app_private_key: ${{ secrets.AIQ_OWNER_APP_PRIVATE_KEY }}
+
+  # Only with a reviewer App (README, "Auto-merge"): records the verdict as that App's approval or
+  # request for changes, which is what auto-merge trusts. It runs on GitHub's machine and starts after
+  # the review, so the App's key is never on a host that runs agents or a PR's code.
+  verdict:
+    needs: review
+    if: ${{ !cancelled() && vars.AIQ_REVIEWER_LOGIN != '' && needs.review.outputs.review != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ai-queue-reviewer
+    steps:
+      - name: Split the repo name
+        id: target
+        env:
+          REPO: ${{ inputs.repo }}
+        run: |
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
+          echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+      - name: Reviewer App token
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AIQ_REVIEWER_APP_ID }}
+          private-key: ${{ secrets.AIQ_REVIEWER_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-pull-requests: write
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: main
+          path: aiq
+          persist-credentials: false
+      - name: Record the verdict
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ inputs.repo }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          VERDICT: ${{ needs.review.outputs.review }}
+        run: |
+          node aiq/bin/submit-review.mjs --repo "$REPO" --pr "$PR" --sha "$SHA" --verdict "$VERDICT" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

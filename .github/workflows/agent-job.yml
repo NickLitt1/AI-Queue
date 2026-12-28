@@ -166,6 +166,9 @@ on:
         value: ${{ jobs.agent.outputs.verdict }}
       session_id:
         value: ${{ jobs.agent.outputs.session_id }}
+      review:
+        description: "Review mode: clear or changes, once the verdict is posted. Empty = no verdict."
+        value: ${{ jobs.agent.outputs.review }}
 
 permissions:
   contents: read
@@ -226,6 +229,7 @@ jobs:
       status: ${{ steps.finish.outputs.status }}
       verdict: ${{ steps.finish.outputs.verdict }}
       session_id: ${{ steps.finish.outputs.session_id }}
+      review: ${{ steps.post_review.outputs.review }}
     env:
       # Target repo in repo/, AI-Queue scripts in aiq/ (checkout paths must be inside the workspace).
       AIQ_HOME: ${{ github.workspace }}/aiq
@@ -467,6 +471,7 @@ jobs:
             --agent "$AGENT" --stderr "$AIQ_OUT_DIR/stderr.log" --setup-error "$SETUP_ERROR" "${nh_args[@]}"
 
       - name: Post the review
+        id: post_review
         if: inputs.review_sha != '' && steps.agent.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
