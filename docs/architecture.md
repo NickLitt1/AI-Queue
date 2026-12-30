@@ -175,7 +175,7 @@ runs a review loop on every open PR:
 It stops for a human after `AIQ_MAX_REVIEW_ROUNDS` rounds in a row that weren't clear (default 7), when a
 fix round disputes every finding, or when a review or its fix round ended three times without a result (no
 verdict, or no new commit). The tries are 2 and 6 hours apart, so a 5-hour usage limit doesn't use them up.
-  A start that GitHub itself drops (HTTP 5xx) is repeated within half a minute, unless the run shows up after all.
+A start that GitHub itself drops (HTTP 5xx) is repeated within half a minute, unless the run shows up after all.
 A job that is still queued or running never counts, however long it waits: the watcher looks up its run in
 the control repo.
 To start a PR over, comment `/ai-queue restart` on it, as a login the watcher trusts.
