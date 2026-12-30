@@ -47,7 +47,8 @@ commits and PR land in the public repo, as with any contributor.
      to the target repo is used for checkout, git push and `gh`, so the agent acts as your App. This
      is the recommended setup once more than one person or machine is involved. `finish.mjs` and
      `track-pr.mjs` use the same token, with `AIQ_LOGIN` set to the App's `<slug>[bot]` login.
-   - **Repos under two owners** (#59): an App owned by an organization can only be installed on
+   - **Repos under two owners** (#59): simplest is one App that any account may install, installed on both.
+     With two Apps instead: an App owned by an organization can only be installed on
      that org's repos, so repos under a personal account need a second App. Set variable
      `AIQ_OWNER_APP_OWNER` to that account's login and secrets `AIQ_OWNER_APP_ID` /
      `AIQ_OWNER_APP_PRIVATE_KEY` to its App. A target under that owner (case-insensitive) gets its
@@ -131,6 +132,9 @@ A target repo can shape its jobs without changing AI-Queue:
   `AIQ_SKILL`, `AIQ_ISSUE`, `AIQ_PR`, `AIQ_AGENT`, `AIQ_MODEL`, `AIQ_SESSION_ID`, `AIQ_RESULT_FILE`, `AIQ_RUN_URL`,
   `AIQ_STARTED_AT`, `AIQ_ENDED_AT`. For a repo's own bookkeeping, such as a job-status row its
   dispatchers read. Failures are warnings.
+- A workflow you write yourself that calls `agent-job.yml` (not the template's `agent.yml`, which updates replace)
+  can also pass `extra_preamble` (a file with more rules, in the
+  calling repo), and `track_prs: false` to leave the PRs an agent opens out of the CI wake.
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).
 
@@ -166,7 +170,7 @@ For the repos in the control repo's `AIQ_REVIEW_REPOS`, the watcher (`watch.yml`
 runs a review loop on every open PR:
 
 1. CI is green at the PR's head: it starts `review.yml` for that commit.
-2. The reviewer reads the PR and ends with `RESULT: PASS review=CLEAR` or `review=CHANGES`. A script posts
+2. The reviewer reads the PR, checks it against the repo's own contributor rules and docs, and ends with `RESULT: PASS review=CLEAR` or `review=CHANGES`. A script posts
    that with the findings as one PR comment. Anything above a nit means changes.
 3. Changes: a fix round starts on the PR's branch, with the agent that opened the PR. It fixes each
    finding or answers it with evidence.
@@ -216,7 +220,8 @@ What can't be read counts as a no.
 
 - **Where the approval comes from:** `review.yml` has a second job, `verdict`, that records the round's result
   as the reviewer App's approval or request for changes. It runs on a GitHub machine, so the App's key never
-  reaches a runner host. A round uses about one GitHub Actions minute for it.
+  reaches a runner host. A round uses about one GitHub Actions minute for it. `AIQ_VERDICT_RUNNER_LABELS` moves
+  it to a runner of your own; an agent on that host may then be able to read the key and approve its own PRs.
 - **What it doesn't protect against:** the verdict itself comes from the runner host, and the merge uses the
   watcher's login. An agent that can start workflows in the control repo, or use a host `gh` login that can
   merge, doesn't need to fake anything. So use hardened mode, and don't install the agents' App on the control
@@ -236,8 +241,8 @@ runs when something dispatches one. Pace is for the week as a whole (keep usage 
 they dispatch, and a job that started under pace finishes even if it goes over.
 
 `runner/install-governor.sh` installs a timer (every 3 min) that runs the repo owner's **pace
-command** (prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`; College
-Picks: `scripts/aiq-pace/pace-cap.mjs`) and works out the board header (the project's short
+command** (prints `{"ais": {"claude": {"cap", "tier", "gap", "slotAt", "slotNote"}}}`; you
+write it, AI-Queue ships none) and works out the board header (the project's short
 description), with times in the zone chosen at install (`--timezone`, default the host's):
 `Claude +0.1 · paused · slot ~4:05 PM EST · runners 2/2 │ Grok −1.3 · normal │ as of 3:31 PM EST`.
 

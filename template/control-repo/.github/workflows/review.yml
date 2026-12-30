@@ -71,11 +71,12 @@ jobs:
 
   # Only with a reviewer App (README, "Auto-merge"): records the verdict as that App's approval or
   # request for changes, which is what auto-merge trusts. It runs on GitHub's machine and starts after
-  # the review, so the App's key is never on a host that runs agents or a PR's code.
+  # the review, so the App's key is never on a host that runs agents or a PR's code. AIQ_VERDICT_RUNNER_LABELS
+  # moves it to a runner of yours, which gives that up.
   verdict:
     needs: review
     if: ${{ !cancelled() && vars.AIQ_REVIEWER_LOGIN != '' && needs.review.outputs.review != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.AIQ_VERDICT_RUNNER_LABELS || '"ubuntu-latest"') }}
     timeout-minutes: 5
     environment: ai-queue-reviewer
     steps:
