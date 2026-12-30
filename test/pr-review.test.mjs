@@ -117,7 +117,7 @@ test("a review can't forge a marker through text it quotes", () => {
 });
 
 /** Runs a script with a fake gh that answers `pr list`, `api user` and `api repos/…/pulls/5`, and records calls. */
-function run(script, args, { prs = {}, pull = {}, env = {}, files = {}, runs = "", rest = [] } = {}) {
+function run(script, args, { prs = {}, pull = {}, env = {}, files = {}, runs = "", rest = [], fail = [], late = "" } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-review-"));
   const log = path.join(dir, "calls");
   for (const [n, v] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), JSON.stringify(v));
@@ -125,12 +125,14 @@ function run(script, args, { prs = {}, pull = {}, env = {}, files = {}, runs = "
 const a=process.argv.slice(2);require("fs").appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
 if(a[1]==="user")console.log("me");
 if(a[1]==="list")console.log(JSON.stringify((${JSON.stringify(prs)})[a[a.indexOf("-R")+1]]||[]));
-if(/actions\\/runs/.test(a[1])){if(${JSON.stringify(runs)}==="fail")process.exit(1);if(/status=queued/.test(a[1])){const r=[${JSON.stringify(runs)}].flat(),n=require("fs").readFileSync(${JSON.stringify(log)},"utf8").split("status=queued").length-2;console.log(r[Math.min(n,r.length-1)])}}
+if(a[0]==="workflow"){const e=${JSON.stringify(fail)}[require("fs").readFileSync(${JSON.stringify(log)},"utf8").split('["workflow"').length-2];if(e){console.error(e);process.exit(1)}}
+if(/created=/.test(a[1])){if(${JSON.stringify(late)}==="fail")process.exit(1);console.log(${JSON.stringify(late)})}
+else if(/actions\\/runs/.test(a[1])){if(${JSON.stringify(runs)}==="fail")process.exit(1);if(/status=queued/.test(a[1])){const r=[${JSON.stringify(runs)}].flat(),n=require("fs").readFileSync(${JSON.stringify(log)},"utf8").split("status=queued").length-2;console.log(r[Math.min(n,r.length-1)])}}
 if(/comments\\?per_page/.test(a[1]))for(const c of ${JSON.stringify(rest)})console.log(JSON.stringify(c));
 if(a[1]&&a[1].endsWith("/pulls/5"))console.log(${JSON.stringify(JSON.stringify(pull))});
 `, { mode: 0o755 });
   const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(AIQ_|GITHUB_|GH_)/.test(k)));
-  const r = spawnSync("node", [path.join(root, script), ...args.map((a) => a.replace("$DIR", dir))], { encoding: "utf8", env: { ...e, PATH: `${dir}:${process.env.PATH}`, ...env } });
+  const r = spawnSync("node", [path.join(root, script), ...args.map((a) => a.replace("$DIR", dir))], { encoding: "utf8", env: { ...e, PATH: `${dir}:${process.env.PATH}`, AIQ_RETRY_WAITS_MS: "1,1", ...env } });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
   return { r, calls, dispatches: calls.filter((c) => c[0] === "workflow"), comments: calls.filter((c) => c[0] === "pr" && c[1] === "comment").map((c) => c.at(-1)) };
 }
@@ -186,6 +188,29 @@ test("watch-prs looks up runs before PRs, finds a job by its id, and waits when 
   assert.equal(blind.dispatches.length, 0);
   assert.equal(blind.r.status, 1);
   assert.match(blind.r.stdout, /review of a{8} is queued or running/);
+});
+
+test("a review-loop start that GitHub drops is tried again, but never started twice", () => {
+  const e500 = "could not create workflow dispatch event: HTTP 500: Failed to run workflow dispatch";
+  const fix = pr({ comments: [reviewed(A, 1, "CHANGES")] });
+  for (const p of [pr(), fix]) {
+    const w = watchWith({ fail: [e500, e500] }, [p]);
+    assert.equal(w.r.status, 0, w.r.stdout + w.r.stderr);
+    assert.equal(w.dispatches.length, 3);
+    assert.deepEqual(w.dispatches[2], w.dispatches[0]);
+    assert.equal(w.comments.length, 1, "one marker, however many tries");
+    // The error came back, but the run is there.
+    const id = field(w.dispatches[0], "job_id");
+    const there = watchWith({ fail: [e500], late: `review [${id}]` }, [p]);
+    assert.deepEqual([there.r.status, there.dispatches.length], [0, 1]);
+  }
+  const count = (o) => { const w = watchWith(o, [pr()]); return [w.r.status, w.dispatches.length]; };
+  assert.deepEqual(count({ fail: [e500, e500, e500] }), [1, 3], "gives up");
+  assert.deepEqual(count({ fail: [e500], late: "fail" }), [1, 1], "can't look: not again");
+  assert.deepEqual(count({ fail: ["HTTP 422: Unexpected inputs provided"] }), [1, 1], "a refusal");
+  // Without a marker the next tick does it.
+  const ci = watchWith({ fail: [e500] }, [pr({ statusCheckRollup: [check("FAILURE")], labels: [{ name: "ai-queue" }] })]);
+  assert.deepEqual([ci.r.status, ci.dispatches.length, ci.comments.length], [1, 1, 0]);
 });
 
 test("watch-prs reads every comment of a long PR", () => {

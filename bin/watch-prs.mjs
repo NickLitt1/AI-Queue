@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { decide, fixPrompt, parseMarkers, RESTART } from "../lib/pr-watch.mjs";
 import { NAME_RE } from "../lib/agents.mjs";
 import { reviewFixJobId, reviewJobId, reviewPrompt } from "../lib/pr-review.mjs";
+import { dispatchRetrying } from "../lib/dispatch.mjs";
 import { ghEnv } from "../lib/gh-run.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -107,6 +108,18 @@ function isActive(id) {
   refresh();
   return found();
 }
+/**
+ * Starts a review-loop job. Its marker is already on the PR, so a start that GitHub drops would
+ * otherwise wait hours for the next try (WAITS_MS).
+ */
+const dispatchJob = (id, args) => dispatchRetrying({
+  start: () => gh(args),
+  // Any status: a run can end between two looks. Newer than this start only (with room for clock
+  // differences), because an earlier try at the same commit has the same id.
+  exists: (since) => gh(["api", `repos/${control}/actions/runs?event=workflow_dispatch&per_page=100&created=%3E%3D${new Date(since - 60_000).toISOString().slice(0, 19)}Z`,
+    "--jq", ".workflow_runs[].display_title"]).includes(`[${id}]`),
+  waits: process.env.AIQ_RETRY_WAITS_MS?.split(",").map(Number),
+});
 /** All comments of a PR: `gh pr list` returns only the first 100, and a marker may be past them. */
 const allComments = (repo, n) => gh(["api", `repos/${repo}/issues/${n}/comments?per_page=100`, "--paginate", "--jq",
   ".[] | {login: .user.login, body, createdAt: .created_at, url: .html_url}"])
@@ -165,30 +178,33 @@ for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
       if (d.action === "review") {
         gh(["pr", "comment", pr.url, "--body",
           `AI-Queue: started review round ${d.round} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`]);
-        gh([
+        const id = reviewJobId(pr.number, pr.headRefOid);
+        dispatchJob(id, [
           "workflow", "run", reviewWorkflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `pr=${pr.number}`, "-f", `sha=${pr.headRefOid}`, "-f", `round=${d.round}`,
-          "-f", `job_id=${reviewJobId(pr.number, pr.headRefOid)}`, "-f", `agent=${reviewAgent}`, "-f", `model=${reviewModel}`,
+          "-f", `job_id=${id}`, "-f", `agent=${reviewAgent}`, "-f", `model=${reviewModel}`,
           "-f", `prompt=${reviewPrompt({ repo, pr, round: d.round, previous: markers.reviewed })}`,
         ]);
       } else if (d.action === "fix") {
         const prompt = fixPrompt({ repo, pr, kind: d.kind, round: d.round, failed: d.failed, review: d.review });
-        const dispatch = () => gh([
+        const id = reviewFixJobId(pr.number, pr.headRefOid);
+        const args = [
           "workflow", "run", workflow, "-R", control,
           "-f", `repo=${repo}`, "-f", `ref=${pr.headRefName}`, "-f", `pr=${pr.number}`, "-f", `issue=${origin.issue}`,
           "-f", `model=${origin.model}`,
           // Only when named: a control repo from before the agent input refuses the dispatch otherwise.
           ...(origin.agent ? ["-f", `agent=${origin.agent}`] : []),
-          ...(d.kind === "review" ? ["-f", `job_id=${reviewFixJobId(pr.number, pr.headRefOid)}`] : []),
+          ...(d.kind === "review" ? ["-f", `job_id=${id}`] : []),
           "-f", `prompt=${prompt}`,
-        ]);
+        ];
         const what = d.kind === "ci"
           ? `CI failed on \`${pr.headRefOid.slice(0, 8)}\` (${d.failed.map((f) => f.name).join(", ")})`
           : d.kind === "review" ? `review round ${d.round} has findings` : "the branch has merge conflicts";
-        if (d.kind !== "review") dispatch();
+        // No marker yet, so when this fails the next tick tries again.
+        if (d.kind !== "review") gh(args);
         gh(["pr", "comment", pr.url, "--body",
           `AI-Queue: ${what}. Started ${d.kind === "review" ? "a fix round for them" : `fix round ${d.round} of ${maxRounds}`}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`]);
-        if (d.kind === "review") dispatch();
+        if (d.kind === "review") dispatchJob(id, args);
       } else if (d.action === "give-up") {
         gh(["pr", "comment", pr.url, "--body",
           `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds. To start over, comment \`${RESTART}\` as a login the watcher trusts.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
