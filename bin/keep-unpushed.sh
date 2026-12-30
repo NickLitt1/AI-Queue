@@ -32,7 +32,8 @@ timeout 60 git -C "$DIR" fetch --quiet --no-prune origin '+refs/heads/*:refs/rem
 declare -A tips=()   # commit -> name
 wt=""
 added_by_agent() { # path: did a command of this job's agent add a worktree there?
-  grep -F -- "$1" "$AIQ_OUT_DIR/transcript.jsonl" 2>/dev/null | grep -q 'worktree add'
+  # Not a pipe: grep -q stops at the first match, so the writer gets SIGPIPE and pipefail fails the test.
+  grep -q 'worktree add' < <(grep -F -- "$1" "$AIQ_OUT_DIR/transcript.jsonl" 2>/dev/null)
 }
 add_worktree() { # path, commit, branch ("" when detached)
   [[ -n "$1" && -n "$2" ]] || return 0

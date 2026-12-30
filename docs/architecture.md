@@ -83,7 +83,8 @@ Three checks keep finished work from getting lost:
   `git fetch work.bundle 'refs/aiq-kept/*:refs/heads/kept/*'`. Uncommitted changes are not saved.
   A bundle can't be redacted: when the commits add a `.env` file or hold a known secret shape, it stays
   on the runner (`~/.cache/ai-queue/kept/`) and is not uploaded. That check is a backstop, not a
-  guarantee. The issue or PR gets a comment however the run ended (unless `explain_needs_human` is off).
+  guarantee. The issue or PR gets a comment however the run ended (unless `explain_needs_human` is off), and a
+  re-run that leaves its own gets another.
   On a shared clone (runner host credentials), a worktree the agent adds outside the workspace is found
   only if its full path is in the `git worktree add` command.
 - **Nothing fails silently.** When a run needs a person and its comment can't be posted, the run is red.

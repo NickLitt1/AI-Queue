@@ -11,13 +11,15 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const RUN = "https://github.com/o/ctl/actions/runs/50359834004";
 
 // Fake gh: logs each call; `api <path> --paginate` prints $FAKE_SEEN (the ids of marker comments).
-function run(resultText, { seen = "", extra = [], ghFails = false } = {}) {
+// With `existing` (a comment body already there), it matches the marker the query asks for, as GitHub's would.
+function run(resultText, { seen = "", existing = "", attempt = "1", extra = [], ghFails = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-nh-"));
   const log = path.join(dir, "calls.jsonl");
   fs.writeFileSync(path.join(dir, "gh"), `#!/usr/bin/env node
 const fs=require("fs");const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+"\\n");
 if(${ghFails}){console.error("HTTP 403");process.exit(1)}
-if(a[0]==="api"&&a.includes("--paginate")){process.stdout.write(${JSON.stringify(seen)});process.exit(0)}
+if(a[0]==="api"&&a.includes("--paginate")){const q=a[a.length-1].match(/contains\\((".*")\\)/);
+process.stdout.write(q&&${JSON.stringify(existing)}.includes(JSON.parse(q[1]))?"1":${JSON.stringify(seen)});process.exit(0)}
 process.exit(0);
 `);
   fs.chmodSync(path.join(dir, "gh"), 0o755);
@@ -25,7 +27,7 @@ process.exit(0);
   fs.writeFileSync(result, JSON.stringify({ type: "result", subtype: "success", result: resultText }));
   const r = spawnSync("node", [path.join(root, "bin/finish.mjs"), "--exit", "0", "--result", result, ...extra], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "out"), GITHUB_STEP_SUMMARY: path.join(dir, "s.md") },
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "out"), GITHUB_STEP_SUMMARY: path.join(dir, "s.md"), GITHUB_RUN_ATTEMPT: attempt },
   });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   const outputs = fs.readFileSync(path.join(dir, "out"), "utf8");
@@ -108,7 +110,7 @@ test("unpushed work is reported however the run ended, and says where the commit
   const pass = body("artifact");
   assert.match(pass, /ended in \*\*Done\*\*.*left work that was not pushed/);
   assert.match(pass, /It is saved as `work\.bundle`/);
-  assert.ok(pass.includes("<!-- aiq:unpushed job=aiq-ship-4272-pickup-g1 run=50359834004 -->"));
+  assert.ok(pass.includes("<!-- aiq:unpushed job=aiq-ship-4272-pickup-g1 run=50359834004 attempt=1 -->"));
   assert.ok(!pass.includes("aiq:needs-human"));
   for (const line of ["RESULT: PARKED https://github.com/o/r/pull/9", "RESULT: BLOCKED wait=infra", "no result line"]) body("artifact", line);
   for (const state of ["failed", null]) {
@@ -118,4 +120,13 @@ test("unpushed work is reported however the run ended, and says where the commit
   const held = body("runner /home/x/.cache/ai-queue/kept/1-1");
   assert.match(held, /was not uploaded/);
   assert.doesNotMatch(held, /\/home\/x/);
+});
+
+test("a re-run that leaves unpushed work gets its own comment; the same attempt only one", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-up-")), f = path.join(dir, "unpushed.txt");
+  fs.writeFileSync(f, `feat ${"a".repeat(40)} 1\n`);
+  const extra = [...target, "--unpushed", f];
+  const first = posts(run("RESULT: PASS", { extra }).calls)[0].find((a) => a.startsWith("body="));
+  assert.equal(posts(run("RESULT: PASS", { extra, existing: first }).calls).length, 0);
+  assert.equal(posts(run("RESULT: PASS", { extra, existing: first, attempt: "2" }).calls).length, 1);
 });

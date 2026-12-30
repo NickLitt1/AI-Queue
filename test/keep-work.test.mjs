@@ -204,7 +204,9 @@ test("keep-unpushed: with auth=host, finds a branch left behind and one in a wor
   git(job, "checkout", "-q", "--detach", "origin/main");
   git(job, "worktree", "add", "-q", "-b", "side", extra, "origin/main");
   const side = commit(extra, "b");
-  fs.writeFileSync(path.join(fx.out, "transcript.jsonl"), `${JSON.stringify({ command: `git worktree add -b side ${extra}` })}\n`);
+  // The agent keeps working there, so far more than a pipe holds names the path after the match.
+  const later = `${JSON.stringify({ command: `cat ${extra}/b`, output: "x".repeat(1000) })}\n`.repeat(1000);
+  fs.writeFileSync(path.join(fx.out, "transcript.jsonl"), `${JSON.stringify({ command: `git worktree add -b side ${extra}` })}\n${later}`);
   const r = keep({ ...fx, repo: job }, "host");
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(unpushed(fx).sort(), [`feat ${feat} 1`, `side ${side} 1`]);

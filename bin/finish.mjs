@@ -140,15 +140,16 @@ function commentNeedsHuman() {
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(jobId)) throw new Error("no usable --job-id or --run-url");
     if (runUrl && !/^https:\/\/[^\s]+$/.test(runUrl)) throw new Error("--run-url must be an https URL");
     const path = `repos/${repo}/issues/${number}/comments`;
-    // Unpushed work is per run: a re-run of the same job may leave its own.
-    const marker = unpushed ? unpushedMarker(jobId, runId) : needsHumanMarker(jobId);
+    // Unpushed work is per attempt: a re-run of the same job may leave its own.
+    const attempt = process.env.GITHUB_RUN_ATTEMPT || "1";
+    const marker = unpushed ? unpushedMarker(jobId, runId, attempt) : needsHumanMarker(jobId);
     const seen = gh(["api", path, "--paginate", "--jq", `.[] | select(.body | contains(${JSON.stringify(marker)})) | .id`]);
     if (seen.trim()) {
       console.log(`finish: ${repo}#${number} already explains job ${jobId}`);
       return;
     }
     const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl, unpushed, saved,
-      status: decision.status, runId });
+      status: decision.status, runId, attempt });
     gh(["api", "-X", "POST", path, "-f", `body=${body}`, "--silent"]);
     console.log(`finish: explained ${decision.status} on ${repo}#${number}`);
   } catch (e) {
