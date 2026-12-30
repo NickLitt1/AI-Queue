@@ -91,11 +91,14 @@ Off by default. It squash-merges a PR once a **second GitHub App**, the reviewer
 commit, CI is green and the branch is up to date. A separate App is the point: agents can post as the first
 one, so its comments prove nothing.
 
-1. Here, under Settings → Environments, create `ai-queue-reviewer` and allow only the `main` branch.
-2. Run AI-Queue's `bin/new-reviewer-app.mjs --control <this-repo>` and open the page it prints. It creates the
+1. Here, under Settings → Environments, create `ai-queue-reviewer` and allow only the `main` branch. (A plan
+   without environments for private repos, such as GitHub Free, can't do this, and the script in step 2 needs
+   it: set the App up by hand, as described there.)
+2. On your own computer, not on a runner host (the App's private key passes through the script), run AI-Queue's `bin/new-reviewer-app.mjs --control <this-repo>` and open the page it prints. It creates the
    App with one permission, Pull requests: read and write, and stores its id and key in that environment.
-   Add `--public` when your repos have different owners, such as you and an organization: one reviewer then
-   serves them all. Install the App on the target repos only, not on this one.
+   Add `--org ORG` when the repos belong to an organization: otherwise the App is yours and can't be installed
+   there. Add `--public` when your repos have different owners, such as you and an organization: one reviewer
+   then serves them all. Install the App on the target repos only, not on this one.
    By hand instead: create such an App, and add the secrets `AIQ_REVIEWER_APP_ID` and
    `AIQ_REVIEWER_APP_PRIVATE_KEY` to the environment. (If your plan has no environments for private repos,
    use repo secrets.)
