@@ -99,7 +99,7 @@ test("PIPELINE_FILES has every file that the deciding scripts load", () => {
     seen.add(f);
     for (const m of read(f).matchAll(/from "(\.[^"]+)"/g)) visit(path.posix.join(path.posix.dirname(f), m[1]));
   };
-  for (const f of ["bin/merge-prs.mjs", "bin/post-review.mjs", "bin/submit-review.mjs", "bin/watch-prs.mjs"]) visit(f);
+  for (const f of ["bin/merge-prs.mjs", "bin/post-review.mjs", "bin/submit-review.mjs", "bin/watch-prs.mjs", "bin/new-reviewer-app.mjs"]) visit(f);
   assert.deepEqual([...seen].filter((f) => !PIPELINE_FILES.includes(f)), []);
 });
 
