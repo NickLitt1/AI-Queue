@@ -34,7 +34,9 @@ function commit(dir, name) {
   return git(dir, "rev-parse", "HEAD");
 }
 const sh = (script, args, env) => spawnSync("bash", [path.join(root, "bin", script), ...args], { encoding: "utf8", env: { ...gitEnv, ...env } });
-const keep = (fx, auth = "app") => sh("keep-unpushed.sh", [fx.repo, auth], { AIQ_OUT_DIR: fx.out });
+const keep = (fx, auth = "app", env = {}) => sh("keep-unpushed.sh", [fx.repo, auth],
+  { AIQ_OUT_DIR: fx.out, AIQ_CACHE_DIR: path.join(fx.base, "cache"), GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1", ...env });
+const state = (fx) => fs.readFileSync(path.join(fx.out, "unpushed-state"), "utf8").trim();
 const unpushed = (fx) => {
   try { return fs.readFileSync(path.join(fx.out, "unpushed.txt"), "utf8").trim().split("\n"); } catch { return []; }
 };
@@ -53,7 +55,8 @@ test("check-push: no access stops the job and says why; other failures aren't ca
   fs.mkdirSync(bin);
   for (const [msg, want] of [["remote: Write access to repository not granted.", /can't push to o\/r/],
     ["fatal: could not read Username for 'https://github.com/o/r': terminal prompts disabled", /can't push to o\/r/],
-    ["fatal: Could not resolve host: github.com", /push check for o\/r failed three times/]]) {
+    ["ERROR: This repository was archived so it is read-only.", /can't push to o\/r/],
+    ["fatal: unable to access 'https://github.com/o/archived-data/': Could not resolve host: github.com", /push check for o\/r failed three times/]]) {
     fs.rmSync(log, { force: true });
     fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho x >> ${log}\necho "${msg}" >&2\nexit 128\n`, { mode: 0o755 });
     const out = path.join(fx.base, "gh-out");
@@ -98,6 +101,7 @@ test("keep-unpushed: saves branches, a detached HEAD and extra worktrees; the bu
   const r = keep(fx);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /::warning title=Unpushed commits::/);
+  assert.equal(state(fx), "artifact");
   assert.deepEqual(unpushed(fx).sort(), [`detached-${detached.slice(0, 8)} ${detached} 1`, `feature/x ${tip} 2`, `wt ${wt} 1`].sort());
   assert.equal(git(fx.repo, "for-each-ref", "refs/aiq-kept"), "", "temporary refs are gone");
   const other = path.join(fx.base, "other");
@@ -115,6 +119,104 @@ test("keep-unpushed: with auth=host, another job's branch and worktree in the sh
   const mine = commit(fx.repo, "a");
   assert.equal(keep(fx, "host").status, 0);
   assert.deepEqual(unpushed(fx), [`mine ${mine} 1`]);
+});
+
+test("keep-unpushed: commits that look like they hold a secret stay on the runner, off the artifact", () => {
+  // Built here, so this file holds no secret shape itself.
+  const token = `ghp_${"a1".repeat(15)}`;
+  const cases = {
+    "a token in a file": (d) => add(d, "config.txt", `key=${token}\n`),
+    "a token in a commit message": (d) => git(d, "commit", "-q", "--allow-empty", "-m", `use ${token}`),
+    "a .env file": (d) => add(d, "api/.env", "PASSWORD=hunter2\n"),
+    "a token added, then removed": (d) => { add(d, "t", token); git(d, "rm", "-q", "t"); git(d, "commit", "-qm", "rm"); },
+  };
+  const add = (d, file, body) => {
+    fs.mkdirSync(path.dirname(path.join(d, file)), { recursive: true });
+    fs.writeFileSync(path.join(d, file), body);
+    git(d, "add", "-f", file);
+    git(d, "commit", "-qm", "add");
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const fx = fixture();
+    git(fx.repo, "switch", "-q", "-c", "feat");
+    make(fx.repo);
+    const r = keep(fx);
+    const kept = path.join(fx.base, "cache/kept/77-1");
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!fs.existsSync(path.join(fx.out, "work.bundle")), name);
+    assert.equal(state(fx), `runner ${kept}`, name);
+    assert.equal(fs.statSync(kept).mode & 0o077, 0, name);
+    git(fx.repo, "bundle", "verify", "-q", path.join(kept, "work.bundle"));
+    assert.ok(!r.stdout.includes(token), name);
+  }
+  const fx = fixture();
+  git(fx.repo, "switch", "-q", "-c", "feat");
+  add(fx.repo, ".env.example", "PASSWORD=\n");
+  keep(fx);
+  assert.equal(state(fx), "artifact");
+});
+
+test("keep-unpushed: a bundle that can't be written is recorded as failed", () => {
+  const fx = fixture(), bin = path.join(fx.base, "bin");
+  git(fx.repo, "switch", "-q", "-c", "feat");
+  const tip = commit(fx.repo, "a");
+  const real = execFileSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\ncase " $* " in *" bundle create "*) exit 1;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+  const r = keep(fx, "app", { PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(unpushed(fx), [`feat ${tip} 1`]);
+  assert.equal(state(fx), "failed");
+  assert.match(r.stdout, /saving them failed/);
+});
+
+test("keep-unpushed: a tag GitHub doesn't have is not a push; one it has is", () => {
+  const fx = fixture();
+  git(fx.repo, "switch", "-q", "-c", "release");
+  const tip = commit(fx.repo, "a");
+  git(fx.repo, "tag", "-a", "-m", "v1", "v1");
+  keep(fx);
+  assert.deepEqual(unpushed(fx), [`release ${tip} 1`]);
+  git(fx.repo, "push", "-q", "origin", "v1");
+  assert.match(keep(fx).stdout, /nothing unpushed/);
+});
+
+test("keep-unpushed: a detached HEAD in a worktree outside the workspace is saved", () => {
+  const fx = fixture(), outside = path.join(fx.base, "outside");
+  git(fx.repo, "worktree", "add", "-q", "--detach", outside, "origin/main");
+  const tip = commit(outside, "a");
+  keep(fx);
+  assert.deepEqual(unpushed(fx), [`detached-${tip.slice(0, 8)} ${tip} 1`]);
+});
+
+test("keep-unpushed: with auth=host, finds a branch left behind and one in a worktree outside the workspace", () => {
+  const fx = fixture(), cache = path.join(fx.base, "hostcache");
+  // The real host layout: the job's checkout is a worktree of a shared bare clone.
+  const job = path.join(fx.base, "job", "repo"), other = path.join(fx.base, "other-job"), extra = path.join(fx.base, "extra");
+  git(fx.base, "clone", "-q", "--bare", fx.remote, cache);
+  git(cache, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+  git(cache, "fetch", "-q", "origin");
+  git(cache, "worktree", "add", "-q", "--detach", job, "main");
+  git(cache, "worktree", "add", "-q", "-b", "theirs", other, "main");
+  commit(other, "theirs");
+  git(job, "switch", "-q", "-c", "feat");
+  const feat = commit(job, "a");
+  git(job, "checkout", "-q", "--detach", "origin/main");
+  git(job, "worktree", "add", "-q", "-b", "side", extra, "origin/main");
+  const side = commit(extra, "b");
+  fs.writeFileSync(path.join(fx.out, "transcript.jsonl"), `${JSON.stringify({ command: `git worktree add -b side ${extra}` })}\n`);
+  const r = keep({ ...fx, repo: job }, "host");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(unpushed(fx).sort(), [`feat ${feat} 1`, `side ${side} 1`]);
+});
+
+test("cleanup: an empty repo/ under a parent repository leaves the parent alone", () => {
+  const fx = fixture(), dir = path.join(fx.repo, "nested", "repo");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(fx.repo, "first"), "uncommitted");
+  const r = sh("cleanup.sh", ["app", dir], { HOME: fx.base, AIQ_CACHE_DIR: path.join(fx.base, "cache") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(fx.repo, "first"), "utf8"), "uncommitted");
 });
 
 test("keep-transcript: keeps the files privately, says where, and prunes only its own old folders", () => {

@@ -81,6 +81,11 @@ Three checks keep finished work from getting lost:
 - **Unpushed commits are saved.** `bin/keep-unpushed.sh` bundles commits that never reached GitHub into
   `work.bundle`, next to the transcript, before cleanup. In a clone, get them back with
   `git fetch work.bundle 'refs/aiq-kept/*:refs/heads/kept/*'`. Uncommitted changes are not saved.
+  A bundle can't be redacted: when the commits add a `.env` file or hold a known secret shape, it stays
+  on the runner (`~/.cache/ai-queue/kept/`) and is not uploaded. That check is a backstop, not a
+  guarantee. The issue or PR gets a comment however the run ended (unless `explain_needs_human` is off).
+  On a shared clone (runner host credentials), a worktree the agent adds outside the workspace is found
+  only if its full path is in the `git worktree add` command.
 - **Nothing fails silently.** When a run needs a person and its comment can't be posted, the run is red.
   A GitHub App needs *Issues: write* for that comment.
 

@@ -6,7 +6,8 @@
 //              [--setup-error <why the agent never started>] [--unpushed <unpushed.txt from keep-unpushed.sh>]
 //              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
-// With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
+// With --repo and an issue or PR, a run that ends in Needs human, or left unpushed commits, posts one
+// comment there (the job
 // id, the RESULT line, the run link), so the board card explains itself. Idempotent per job id via a
 // hidden marker. Uses gh (GH_TOKEN if set, else the host login), like track-pr.mjs; a failed
 // comment is a warning here, and output comment_failed=true makes the workflow's last step fail the run.
@@ -18,9 +19,10 @@
 // A gated-until date must be after today in $AIQ_TZ (default UTC).
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
+import path from "node:path";
 import { loadAgent } from "../lib/agents.mjs";
 import { knownFailure } from "../lib/failure.mjs";
-import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
+import { needsHumanComment, needsHumanMarker, unpushedMarker } from "../lib/needs-human.mjs";
 import { applyExit, decideStatus, fmtDuration, parseHumanCategories, today } from "../lib/stream-format.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
@@ -69,6 +71,21 @@ try {
 } catch {
   /* nothing unpushed */
 }
+// Where keep-unpushed.sh put the commits, from the file it writes next to unpushed.txt.
+let saved = "failed", savedIn = "";
+if (unpushed) {
+  try {
+    const state = fs.readFileSync(path.join(path.dirname(arg("--unpushed")), "unpushed-state"), "utf8").trim();
+    [, saved, savedIn = ""] = state.match(/^(artifact|runner|failed)(?: (.*))?$/) ?? [null, "failed"];
+  } catch {
+    /* it died before it could say */
+  }
+}
+const savedNote = {
+  artifact: "saved with the transcript",
+  runner: `not uploaded (they may hold a secret): work.bundle is on runner \`${process.env.RUNNER_NAME || "?"}\`, in \`${savedIn}\``,
+  failed: "**saving them failed**: they are only in the runner's checkout",
+}[saved];
 const outputs = {
   status: decision.status,
   verdict: r?.verdict ?? "",
@@ -89,7 +106,7 @@ const rows = [
   ["Why", decision.why],
   ...(outputs.gated_until ? [["Gated until", outputs.gated_until]] : []),
   ["Result", r?.line ?? "—"],
-  ...(unpushed ? [["Not pushed", `${unpushed}; saved with the transcript`]] : []),
+  ...(unpushed ? [["Not pushed", `${unpushed}; ${savedNote}`]] : []),
   ["Turns", resultEvent?.num_turns ?? "—"],
   ["Duration", resultEvent ? fmtDuration(resultEvent.duration_ms) : "—"],
   ["Cost (API-equivalent)", resultEvent?.total_cost_usd != null ? `$${Number(resultEvent.total_cost_usd).toFixed(2)}` : "—"],
@@ -107,7 +124,8 @@ md += `\nFull transcript: the \`transcript\` artifact of this run (redacted), un
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 console.log(`finish: ${decision.status} (${decision.why})`);
 
-if (decision.status === "Needs human") commentNeedsHuman();
+// Unpushed work needs a person however the run ended: the bundle expires with the artifact.
+if (decision.status === "Needs human" || unpushed) commentNeedsHuman();
 
 function commentNeedsHuman() {
   const repo = arg("--repo");
@@ -122,15 +140,17 @@ function commentNeedsHuman() {
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(jobId)) throw new Error("no usable --job-id or --run-url");
     if (runUrl && !/^https:\/\/[^\s]+$/.test(runUrl)) throw new Error("--run-url must be an https URL");
     const path = `repos/${repo}/issues/${number}/comments`;
-    const marker = needsHumanMarker(jobId);
+    // Unpushed work is per run: a re-run of the same job may leave its own.
+    const marker = unpushed ? unpushedMarker(jobId, runId) : needsHumanMarker(jobId);
     const seen = gh(["api", path, "--paginate", "--jq", `.[] | select(.body | contains(${JSON.stringify(marker)})) | .id`]);
     if (seen.trim()) {
       console.log(`finish: ${repo}#${number} already explains job ${jobId}`);
       return;
     }
-    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl, unpushed });
+    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl, unpushed, saved,
+      status: decision.status, runId });
     gh(["api", "-X", "POST", path, "-f", `body=${body}`, "--silent"]);
-    console.log(`finish: explained Needs human on ${repo}#${number}`);
+    console.log(`finish: explained ${decision.status} on ${repo}#${number}`);
   } catch (e) {
     console.log(`::warning title=Needs-human comment failed::${String(e.message).replace(/\r?\n/g, " ")}`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, "comment_failed=true\n");

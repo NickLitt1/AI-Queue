@@ -5,8 +5,9 @@
 #   keep-transcript.sh            copy $AIQ_OUT_DIR to <cache>/kept/<run id>-<attempt>
 #   keep-transcript.sh prune      delete kept runs older than AIQ_KEEP_DAYS (default 30)
 #
-# <cache> is AIQ_CACHE_DIR (default ~/.cache/ai-queue). The files are already redacted, and only the
-# runner's user can read the folder.
+# <cache> is AIQ_CACHE_DIR (default ~/.cache/ai-queue). The text files are already redacted. work.bundle
+# is raw git data: it is in $AIQ_OUT_DIR only when scan-commits.mjs found no secret shape in it (else
+# keep-unpushed.sh put it in this folder itself). Only the runner's user can read the folder.
 set -uo pipefail
 KEEP="${AIQ_CACHE_DIR:-$HOME/.cache/ai-queue}/kept"
 

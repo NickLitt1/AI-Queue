@@ -23,6 +23,9 @@ if [[ -n "$DIR" && -e "$DIR" ]]; then
   before="$(kb "$DIR")"
   if [[ "$AUTH" == host ]]; then
     bash "$HERE/checkout-target.sh" --remove "$DIR" && echo "cleanup: removed the job's worktree (${before:-?} KB)"
+  elif [[ ! -e "$DIR/.git" ]]; then
+    # A failed checkout. git here would reset and clean a parent directory's repo, if there is one.
+    echo "cleanup: $DIR is not a git checkout; left alone"
   else
     # Worktrees the agent added under this clone would keep their own copies: drop them too.
     git -C "$DIR" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}' | tail -n +2 | while read -r wt; do

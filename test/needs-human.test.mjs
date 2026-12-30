@@ -90,6 +90,32 @@ test("a comment that can't be posted is reported, so the workflow can fail the r
 test("the comment names work that was not pushed", () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aiq-up-")), "unpushed.txt");
   fs.writeFileSync(f, `room-server ${"a".repeat(40)} 1\n`);
+  fs.writeFileSync(path.join(path.dirname(f), "unpushed-state"), "artifact\n");
   const { calls } = run("RESULT: BLOCKED needs-human=secret", { extra: [...target, "--unpushed", f] });
   assert.match(posts(calls)[0].find((a) => a.startsWith("body=")), /not pushed: `room-server \(1 commit\)`.*work\.bundle/);
+});
+
+test("unpushed work is reported however the run ended, and says where the commits are", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiq-up-")), f = path.join(dir, "unpushed.txt");
+  fs.writeFileSync(f, `feat ${"a".repeat(40)} 2\n`);
+  const body = (state, result = "RESULT: PASS") => {
+    fs.rmSync(path.join(dir, "unpushed-state"), { force: true });
+    if (state) fs.writeFileSync(path.join(dir, "unpushed-state"), `${state}\n`);
+    const p = posts(run(result, { extra: [...target, "--unpushed", f] }).calls);
+    assert.equal(p.length, 1, `${state} ${result}`);
+    return p[0].find((a) => a.startsWith("body="));
+  };
+  const pass = body("artifact");
+  assert.match(pass, /ended in \*\*Done\*\*.*left work that was not pushed/);
+  assert.match(pass, /It is saved as `work\.bundle`/);
+  assert.ok(pass.includes("<!-- aiq:unpushed job=aiq-ship-4272-pickup-g1 run=50359834004 -->"));
+  assert.ok(!pass.includes("aiq:needs-human"));
+  for (const line of ["RESULT: PARKED https://github.com/o/r/pull/9", "RESULT: BLOCKED wait=infra", "no result line"]) body("artifact", line);
+  for (const state of ["failed", null]) {
+    assert.match(body(state), /Saving it failed/);
+    assert.doesNotMatch(body(state), /is saved as/);
+  }
+  const held = body("runner /home/x/.cache/ai-queue/kept/1-1");
+  assert.match(held, /was not uploaded/);
+  assert.doesNotMatch(held, /\/home\/x/);
 });

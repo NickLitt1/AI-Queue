@@ -25,7 +25,7 @@ for try in 1 2 3; do
 done
 
 printf '%s\n' "$out" | tail -n 20
-if grep -qiE 'could not read (Username|Password)|Authentication failed|Permission.* denied|Write access|not granted|Repository not found|error: 40[13]|archived' <<< "$out"; then
+if grep -qiE 'could not read (Username|Password)|Authentication failed|Permission.* denied|Write access|not granted|Repository not found|error: 40[13]|was archived' <<< "$out"; then
   why="this runner can't push to $REPO, so the agent was not started. Give the job's login write access: the GitHub App must be installed on that repo with Contents: write, and a credential helper on the runner must cover it too"
 else
   why="the push check for $REPO failed three times, so the agent was not started; the job log has git's message"
