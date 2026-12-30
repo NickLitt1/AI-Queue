@@ -27,11 +27,14 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | Repo variable | Meaning |
 |---|---|
 | `AIQ_ALLOWED_REPOS` | Comma list of repos jobs may target. Empty = any repo the runner host can reach. |
-| `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]`. A dispatch can override it for one job with the `runner_labels` input, e.g. `-f runner_labels='["claude-agent","ld24"]'` to keep a heavy job on runners that also carry `ld24` |
+| `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]`. A dispatch can override it for one job with the `runner_labels` input, e.g. `-f runner_labels='["claude-agent","big-host"]'` to keep a heavy job on runners that also carry `big-host` |
 | `AIQ_GROK_RUNNER_LABELS` | The same for Grok jobs, default `["grok-agent"]`. Any other agent's jobs run on `["<agent>-agent"]` |
 | `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
 | `AIQ_PROJECTS` | Per-repo boards, JSON `{"owner/repo": N}`; repos not listed use `AIQ_PROJECT_NUMBER` |
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
+| `AIQ_TZ` | Time zone that decides when a `Gated until` date has come, e.g. `Europe/Berlin` (default `UTC`) |
+| `AIQ_STALE_DAYS` | Days without a change before an item in Needs human, Blocked or Failed moves to Done (default 3; 0 = never) |
+| `AIQ_HUMAN_CATEGORIES` | Which `needs-human=` tags put an item in Needs human, e.g. `go,secret,decision,prod-write,hand-merge`; others go to Blocked. Empty = all of them do |
 | `AIQ_WATCH_REPOS` | Repos the CI-wake watcher covers (default `AIQ_ALLOWED_REPOS`); leave out a repo with its own fix-round dispatcher |
 | `AIQ_CONTROL_LABELS` | JSON runner labels for the watcher (default `["aiq-control"]`) |
 | `AIQ_OWNER_APP_OWNER` | A login whose repos get their token from the second App (`AIQ_OWNER_APP_ID`); empty = one App for every repo (#59) |
@@ -44,6 +47,7 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_MERGE_MODE` | `live` merges. Anything else only logs what it would merge |
 | `AIQ_REVIEWER_LOGIN` | The reviewer App's login, e.g. `my-reviewer[bot]`. Needed for auto-merge |
 | `AIQ_MERGE_HOLD_PATHS` | More paths a human merges, e.g. `infra/,Dockerfile` (one that ends in `/` is a folder) |
+| `AIQ_VERDICT_RUNNER_LABELS` | JSON runner labels for the short job that records the approval, e.g. `["aiq-control"]`. Default: a GitHub machine, which keeps the reviewer App's key off your runner hosts. Set it only if you can't use GitHub's machines: agents on that host may then be able to read the key and approve PRs |
 | `AIQ_MAX_REVIEW_ROUNDS` | Review rounds per PR before it's handed to a human (default 7) |
 
 | Secret | Meaning |
@@ -113,6 +117,19 @@ gh variable set AIQ_MERGE_MODE -R <this-repo> --body live
 
 PRs that touch a `.github` folder always wait for you, and so does one labelled `hold` or `do-not-merge`.
 Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#auto-merge).
+
+## Update
+
+Get the latest AI-Queue, then from its checkout:
+
+```sh
+bin/new-control-repo.sh --repo <this-repo> --dry-run    # which files would change
+bin/new-control-repo.sh --repo <this-repo>
+```
+
+Settings stay as they are unless you pass an option for them. If you edited one of the template's files here, the
+script shows the difference and stops: move the edit to a setting above, then run it with `--overwrite`.
+The scripts that jobs run come from AI-Queue's `main` and need no update.
 
 ## Runners
 

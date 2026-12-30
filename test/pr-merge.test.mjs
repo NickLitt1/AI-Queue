@@ -225,7 +225,7 @@ test("the workflows keep the reviewer's key away from the runner host, and are o
   const verdict = review.slice(review.indexOf("\n  verdict:"));
   assert.match(verdict, /needs: review\n/);
   assert.match(verdict, /vars\.AIQ_REVIEWER_LOGIN != '' && needs\.review\.outputs\.review != ''/);
-  assert.match(verdict, /runs-on: ubuntu-latest\n/);
+  assert.match(verdict, /runs-on: \$\{\{ fromJSON\(vars\.AIQ_VERDICT_RUNNER_LABELS \|\| '"ubuntu-latest"'\) \}\}\n/, "GitHub's machine unless someone chooses otherwise");
   assert.match(verdict, /environment: ai-queue-reviewer\n/);
   assert.match(verdict, /create-github-app-token@v2[\s\S]*permission-pull-requests: write/);
   const others = [review.slice(0, review.indexOf("\n  verdict:")), ...["agent.yml", "watch.yml", "agent-test.yml"].map((f) => read(`template/control-repo/.github/workflows/${f}`)), read(".github/workflows/agent-job.yml"), read(".github/workflows/watch.yml")];

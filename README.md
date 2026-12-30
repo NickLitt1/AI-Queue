@@ -32,7 +32,8 @@ creates or installs something and wait for my OK, and never ask me to paste a to
 chat. Finish by running the checks at the end and telling me what works and what doesn't.
 ```
 
-To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-with-ai.md).
+To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-with-ai.md). It also covers what
+comes later: [another repo, updates, reviews and auto-merge](docs/setup-with-ai.md#8-later).
 
 ## Layout
 
@@ -40,25 +41,27 @@ To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-wi
 |---|---|
 | `.github/workflows/agent-job.yml` | Reusable workflow: one agent job on a self-hosted runner |
 | `template/control-repo/` | What `bin/new-control-repo.sh` puts in your private control repo |
-| `bin/new-control-repo.sh` | Creates or updates a private control repo and its settings |
+| `bin/new-control-repo.sh` | Creates a private control repo, or updates one and keeps its settings |
 | `.github/workflows/watch.yml` | Reusable CI wake: fix rounds for failing or conflicting agent PRs |
 | `bin/merge-prs.mjs`, `bin/submit-review.mjs`, `lib/pr-merge.mjs` | Auto-merge (off by default): merge what the reviewer App approved |
 | `bin/new-reviewer-app.mjs` | Creates the reviewer App in a few clicks and stores its key |
-| `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
+| `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs`, `lib/dispatch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
 | `lib/pr-review.mjs`, `bin/post-review.mjs` | Review loop: review, fix, review again until clear ([docs/architecture.md](docs/architecture.md#reviews)) |
 | `runner/install-watch-timer.sh` | systemd timer that starts the watcher every 10 min (GitHub cron is best effort) |
-| `bin/governor.mjs`, `lib/governor.mjs`, `runner/install-governor.sh` | Board header with pace and the next slot time (pin the board's status update panel to keep it in view); optionally pace-managed runners |
+| `bin/governor.mjs`, `bin/governor-apply.mjs`, `lib/governor.mjs`, `runner/install-governor.sh` | Board header with pace and the next slot time (pin the board's status update panel to keep it in view); optionally pace-managed runners |
+| `bin/board-sweep.mjs`, `lib/board-sweep.mjs` | In the watcher: moves board items when their PR merges, their gate date comes or they go stale |
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
 | `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
 | `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |
 | `bin/check-push.sh` | Before the agent: stops the job when this runner can't push to the target repo |
-| `bin/keep-unpushed.sh`, `bin/keep-transcript.sh` | After it: save commits that weren't pushed; keep the transcript on the runner when its upload fails |
+| `bin/keep-unpushed.sh`, `bin/scan-commits.mjs`, `bin/keep-transcript.sh` | After it: save commits that weren't pushed; keep the transcript on the runner when its upload fails |
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
 | `agents/*.json`, `lib/agents.mjs`, `bin/agent-spec.mjs` | Agent files: how to run each agent's CLI ([docs/agents.md](docs/agents.md)) |
 | `bin/agent-test.mjs`, `.github/workflows/agent-test.yml` | Checks an agent on its runner before it gets work |
-| `bin/run-agent.sh` | Builds the prompt and runs the job's agent from its agent file |
-| `bin/format-stream.mjs` | The agent's output (event stream or plain text) and stderr → readable, redacted log + transcript + result |
+| `bin/run-agent.sh`, `bin/plain-tool-shell.sh` | Builds the prompt and runs the job's agent from its agent file; keeps color codes out of its tool output |
+| `bin/format-stream.mjs`, `lib/stream-format.mjs`, `lib/failure.mjs` | The agent's output (event stream or plain text) and stderr → readable, redacted log + transcript + result |
 | `bin/finish.mjs`, `lib/needs-human.mjs` | Decides the board column from the `RESULT:` line (`needs-human=` → Needs human, `gated-until=YYYY-MM-DD` → Time gated, other BLOCKED → Blocked), writes the job summary; a run that ends in Needs human leaves one comment on its issue or PR (job id, RESULT line, run link) |
+| `lib/gh-run.mjs` | How the scripts call `gh` |
 | `bin/board.mjs` | Sets a single-select field on a Projects board (and, for Time gated runs, the `Gated until` date). The job's final step leaves a future gate in Time gated |
 | `prompts/preamble.md` | Rules every unattended run gets |
 | `runner/install-runner.sh` | Registers a label-only runner. Quick start: a systemd user service. Hardened (`--user <name> --auth app`, `--check`): see [docs/runner-setup.md](docs/runner-setup.md) |
@@ -74,8 +77,6 @@ To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-wi
   the agent never to print secrets.
 - This repo's own CI runs on GitHub-hosted runners only.
 
-## Tests
+## Changing AI-Queue
 
-```sh
-npm test
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md). Tests: `npm test`.

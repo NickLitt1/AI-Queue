@@ -69,7 +69,7 @@ function graphql(query, variables) {
 }
 
 // repositoryOwner(login:) ... on ProjectV2Owner reaches user- and organization-owned projects alike;
-// user(login:) alone fails for an organization (NickLitt1 is one).
+// user(login:) alone fails for an organization.
 const OPTIONS_Q = `query($o:String!,$n:Int!,$f:String!){ repositoryOwner(login:$o){ ... on ProjectV2Owner { projectV2(number:$n){
   id field(name:$f){ ... on ProjectV2SingleSelectField { id name options { id name color description } } } } } } }`;
 const ITEMS_Q = `query($o:String!,$n:Int!,$f:String!,$after:String){ repositoryOwner(login:$o){ ... on ProjectV2Owner { projectV2(number:$n){

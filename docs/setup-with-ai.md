@@ -55,10 +55,7 @@ Tell them that jobs use their AI subscription or API credit, and that agents pus
 ## 2. The control repo
 
 From a checkout of AI-Queue. First see whether it exists: `gh repo view <control>`. **If it does, stop and
-ask.** The script pushes to its default branch and overwrites `README.md`, `agents/README.md` and the
-workflows from the template. It also clears the allowed repos, board and runner labels unless you pass them
-again (`--allowed`, `--project-owner`, `--project-number`, `--runner-labels`); `gh variable list -R <control>`
-shows the current ones.
+ask**: they may want another name, or an update ([step 8](#8-later)).
 
 ```sh
 bin/new-control-repo.sh --repo <control> --allowed "<repo>" --dry-run
@@ -171,4 +168,61 @@ Tell the person, briefly:
 - how to stop a runner for good: `systemctl --user disable --now aiq-runner-<name>` (hardened:
   `sudo systemctl disable --now aiq-runner-<name>`), and the timer:
   `runner/install-watch-timer.sh --repo <control> --uninstall`;
-- that logs are in the control repo's Actions tab, and that it must stay private.
+- that logs are in the control repo's Actions tab, and that it must stay private;
+- that step 8 has what they can add later, and offer reviews.
+
+## 8. Later
+
+Each of these stands alone. Ask before each command that changes something.
+
+### Another repo
+
+`AIQ_ALLOWED_REPOS` is one list: setting it replaces the old value, so include the repos already there.
+
+```sh
+gh variable get AIQ_ALLOWED_REPOS -R <control>
+gh variable set AIQ_ALLOWED_REPOS -R <control> --body "<repo>,<new repo>"
+```
+
+- `AIQ_WATCH_REPOS`, `AIQ_REVIEW_REPOS` and `AIQ_MERGE_REPOS` are lists too. The first follows
+  `AIQ_ALLOWED_REPOS` until it is set; the other two are off until you name repos.
+- **With a GitHub App:** install it on the new repo (the App's page → Install App → Configure).
+- **Hardened:** also run the install again with the new repo added to `--serve`
+  ([runner-setup.md](runner-setup.md), section 5). Drain the runner first: it restarts.
+- **Another owner's repo, with a GitHub App:** a private App can only be installed on its owner. Make it public
+  (the App's settings → Advanced) and install it on both accounts: others could install it too, but that gives
+  them no access to your repos. To keep two Apps instead, see `AIQ_OWNER_APP_OWNER` in the control repo's README.
+
+Then run the last job of step 6 on the new repo. It fails early, and says so, when the runner can't push there.
+
+### Update
+
+The scripts that jobs run are always AI-Queue's current ones. The control repo's own files are copies. In a fresh
+checkout of AI-Queue:
+
+```sh
+bin/new-control-repo.sh --repo <control> --dry-run
+```
+
+**OK first**, then the same without `--dry-run`. Settings stay. If someone edited the template's files, it shows
+the difference and stops; read it with the person before you use `--overwrite`. Hardened runners have their own
+update ([runner-setup.md](runner-setup.md), section 5).
+
+### Reviews
+
+An agent reviews every PR in the repos you name once its CI is green, and findings start a fix round, until a
+round is clear. Each round is a full agent job, so it uses their AI limits. The repo needs CI on its PRs, and
+the watcher (step 5) must run.
+
+```sh
+gh variable set AIQ_REVIEW_REPOS -R <control> --body "<repo>"
+gh variable set AIQ_BOT_LOGIN -R <control> --body "<app name>[bot]"     # only when AIQ_APP_ID is set
+gh workflow run watch.yml -R <control> -f dry_run=true                  # its log says what it would review
+```
+
+### Auto-merge
+
+It merges what a second GitHub App, the reviewer, approved. Set up reviews first and see a few rounds go well.
+Then follow "Auto-merge" in the control repo's README: the person creates the App in their browser, and it only
+logs until the last setting. Tell them that PRs then merge with nobody looking, except the ones that section
+holds back.

@@ -475,6 +475,7 @@ jobs:
         id: finish
         if: always()
         env:
+          HUMAN_CATEGORIES: ${{ vars.AIQ_HUMAN_CATEGORIES }}
           OUTCOME: ${{ steps.agent.outcome }}
           # A review without a verdict is tried again by the watcher, which then tells a human itself.
           EXPLAIN: ${{ inputs.explain_needs_human && inputs.review_sha == '' }}
@@ -488,6 +489,8 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
         run: |
+          # Unset: what the runner host's own environment says, if anything.
+          [[ -z "$HUMAN_CATEGORIES" ]] || export AIQ_HUMAN_CATEGORIES="$HUMAN_CATEGORIES"
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
           ec="$(cat "$AIQ_OUT_DIR/agent-exit" 2>/dev/null || echo 1)"
           nh_args=()
@@ -551,7 +554,7 @@ jobs:
           [[ -n "$AIQ_LOGIN" ]] || unset AIQ_LOGIN
           node "$AIQ_HOME/bin/track-pr.mjs" --repo "$TARGET_REPO" --result "$AIQ_OUT_DIR/result.json" --issue "$ISSUE" --agent "$AGENT" --model "$MODEL"
 
-      # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
+      # Repo-owned bookkeeping at job end (e.g. writing a job-status row).
       - name: Repo finish hook
         if: always() && inputs.review_sha == '' && (steps.checkout.outcome == 'success' || steps.clone.outcome == 'success')
         continue-on-error: true
@@ -576,7 +579,7 @@ jobs:
           bash "$RUNNER_TEMP/aiq-hooks/finish.sh"
 
       # Evidence, not the job's result: when the owner's Actions storage quota
-      # is spent ("Artifact storage quota has been hit", NickLitt1 2026-12-19,
+      # is spent ("Artifact storage quota has been hit", seen 2026-12-19,
       # until the month resets) every run went red after the agent had passed
       # and the board was already right. Warn instead of failing the run.
       - name: Upload transcript
