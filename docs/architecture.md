@@ -74,6 +74,20 @@ commits and PR land in the public repo, as with any contributor.
    the `RESULT:` line and the run link (once per job id; input `explain_needs_human`, default on).
 5. The run keeps the log, the `transcript` artifact and the summary. The board item moves.
 
+Three checks keep finished work from getting lost:
+
+- **Push access comes first.** Before the agent starts, `bin/check-push.sh` does a dry-run push with the
+  same credentials the agent will use. No access: the run fails there and says so (input `check_push`).
+- **Unpushed commits are saved.** `bin/keep-unpushed.sh` bundles commits that never reached GitHub into
+  `work.bundle`, next to the transcript, before cleanup. In a clone, get them back with
+  `git fetch work.bundle 'refs/aiq-kept/*:refs/heads/kept/*'`. Uncommitted changes are not saved.
+- **Nothing fails silently.** When a run needs a person and its comment can't be posted, the run is red.
+  A GitHub App needs *Issues: write* for that comment.
+
+If the artifact upload fails (the owner's Actions storage is full, say), `bin/keep-transcript.sh` keeps the
+same files on the runner, in `kept/<run id>-<attempt>` under `AIQ_CACHE_DIR`, for
+`artifact_retention_days`. The run's summary names the runner and the folder.
+
 `AIQ_ALLOWED_REPOS` limits which repos a control repo will target.
 
 ## Machines: reuse what's there, clean what the job made

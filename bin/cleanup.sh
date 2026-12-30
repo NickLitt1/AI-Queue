@@ -9,6 +9,7 @@
 # - Prunes dependency-cache entries and this runner's Claude and Grok session files unused for
 #   AIQ_CACHE_DAYS (default 14). Sessions are kept that long so `resume_session` works on this runner;
 #   the run's transcript artifact is the lasting record.
+# - Prunes transcripts kept on this machine (keep-transcript.sh) older than AIQ_KEEP_DAYS (default 30).
 # Never fails the job: every step is best effort and reports what it did.
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -35,6 +36,7 @@ if [[ -n "$DIR" && -e "$DIR" ]]; then
 fi
 
 bash "$HERE/deps-cache.sh" prune || true
+bash "$HERE/keep-transcript.sh" prune || true
 
 # Claude Code keeps sessions per working directory, named by the path with every non-alphanumeric
 # character turned into '-'.

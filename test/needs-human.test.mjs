@@ -28,7 +28,8 @@ process.exit(0);
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: path.join(dir, "out"), GITHUB_STEP_SUMMARY: path.join(dir, "s.md") },
   });
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-  return { r, calls };
+  const outputs = fs.readFileSync(path.join(dir, "out"), "utf8");
+  return { r, calls, outputs };
 }
 const target = ["--repo", "o/r", "--issue", "4272", "--pr", "", "--job-id", "aiq-ship-4272-pickup-g1", "--run-url", RUN];
 const posts = (calls) => calls.filter((c) => c[0] === "api" && c.includes("POST"));
@@ -77,4 +78,18 @@ test("needsHumanComment fences agent text and names a missing RESULT line", () =
   assert.match(b, /the agent gave no RESULT: line/);
   const c = needsHumanComment({ jobId: "j1", why: "RESULT: FAIL", line: "RESULT: FAIL ```` @someone", runUrl: RUN });
   assert.match(c, /^`````text$/m);
+});
+
+test("a comment that can't be posted is reported, so the workflow can fail the run", () => {
+  const { r, outputs } = run("RESULT: BLOCKED needs-human=secret", { ghFails: true, extra: target });
+  assert.equal(r.status, 0);
+  assert.match(outputs, /^comment_failed=true$/m);
+  assert.doesNotMatch(run("RESULT: BLOCKED needs-human=secret", { extra: target }).outputs, /comment_failed/);
+});
+
+test("the comment names work that was not pushed", () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aiq-up-")), "unpushed.txt");
+  fs.writeFileSync(f, `room-server ${"a".repeat(40)} 1\n`);
+  const { calls } = run("RESULT: BLOCKED needs-human=secret", { extra: [...target, "--unpushed", f] });
+  assert.match(posts(calls)[0].find((a) => a.startsWith("body=")), /not pushed: `room-server \(1 commit\)`.*work\.bundle/);
 });

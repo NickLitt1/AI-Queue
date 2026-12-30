@@ -3,13 +3,13 @@
 // and step outputs.
 //
 //   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>] [--agent <name>] [--stderr <stderr.log>]
-//              [--setup-error <why the agent never started>]
+//              [--setup-error <why the agent never started>] [--unpushed <unpushed.txt from keep-unpushed.sh>]
 //              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
 // With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
 // id, the RESULT line, the run link), so the board card explains itself. Idempotent per job id via a
 // hidden marker. Uses gh (GH_TOKEN if set, else the host login), like track-pr.mjs; a failed
-// comment is a warning, never a failed step.
+// comment is a warning here, and output comment_failed=true makes the workflow's last step fail the run.
 // Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason, gated_until (the date a
 // `gated-until=` token set for a Time gated run, else empty; the board's final-column step writes it
 // to the Gated until field, since only the board steps get a token that reaches the board).
@@ -62,6 +62,13 @@ if (known) decision = { status: "Failed", why: known };
 if (arg("--setup-error") && !resultEvent) decision = { status: "Failed", why: arg("--setup-error") };
 
 const r = decision.result;
+let unpushed = "";
+try {
+  unpushed = fs.readFileSync(arg("--unpushed"), "utf8").trim().split("\n").filter(Boolean)
+    .map((l) => l.split(" ")).map(([name, , n]) => `${name} (${n} commit${n === "1" ? "" : "s"})`).join(", ");
+} catch {
+  /* nothing unpushed */
+}
 const outputs = {
   status: decision.status,
   verdict: r?.verdict ?? "",
@@ -82,6 +89,7 @@ const rows = [
   ["Why", decision.why],
   ...(outputs.gated_until ? [["Gated until", outputs.gated_until]] : []),
   ["Result", r?.line ?? "—"],
+  ...(unpushed ? [["Not pushed", `${unpushed}; saved with the transcript`]] : []),
   ["Turns", resultEvent?.num_turns ?? "—"],
   ["Duration", resultEvent ? fmtDuration(resultEvent.duration_ms) : "—"],
   ["Cost (API-equivalent)", resultEvent?.total_cost_usd != null ? `$${Number(resultEvent.total_cost_usd).toFixed(2)}` : "—"],
@@ -95,7 +103,7 @@ if (resultEvent?.result) {
   const last = String(resultEvent.result).slice(-6000);
   md += `\n### Final message\n\n\`\`\`\`text\n${last.replace(/````/g, "``​``")}\n\`\`\`\`\n`;
 }
-md += `\nFull transcript: the \`transcript\` artifact of this run (redacted).\n`;
+md += `\nFull transcript: the \`transcript\` artifact of this run (redacted), unless a note below says it is on the runner.\n`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 console.log(`finish: ${decision.status} (${decision.why})`);
 
@@ -120,11 +128,12 @@ function commentNeedsHuman() {
       console.log(`finish: ${repo}#${number} already explains job ${jobId}`);
       return;
     }
-    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl });
+    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl, unpushed });
     gh(["api", "-X", "POST", path, "-f", `body=${body}`, "--silent"]);
     console.log(`finish: explained Needs human on ${repo}#${number}`);
   } catch (e) {
     console.log(`::warning title=Needs-human comment failed::${String(e.message).replace(/\r?\n/g, " ")}`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, "comment_failed=true\n");
   }
 }
 
