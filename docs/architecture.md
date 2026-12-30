@@ -210,7 +210,7 @@ when all of this holds:
 - it is a branch of the repo itself, not a draft, and its base is the default branch;
 - it has no label `hold`, `hold-…`, `do-not-merge` or `ai-queue-off`;
 - it touches no `.github` folder, no path in `AIQ_MERGE_HOLD_PATHS`, and, in AI-Queue itself, none of the
-  files that decide merges. Those PRs wait for a human.
+  files that decide merges or handle the reviewer App's key. Those PRs wait for a human.
 
 What can't be read counts as a no.
 
