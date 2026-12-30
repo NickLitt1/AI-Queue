@@ -130,7 +130,7 @@ on:
         type: boolean
         default: true
       explain_needs_human:
-        description: "When a run ends in Needs human, post one comment on the issue (or PR) with the job id, the RESULT line and the run link, so the board card says why."
+        description: "When a run ends in Needs human, or leaves commits that were not pushed, post one comment on the issue (or PR) with the job id, the RESULT line and the run link."
         type: boolean
         default: true
       check_push:
@@ -300,7 +300,6 @@ jobs:
         run: |
           out="$RUNNER_TEMP/aiq-out"; rm -rf "$out"; mkdir -p "$out"
           echo "AIQ_OUT_DIR=$out" >> "$GITHUB_ENV"
-          mkdir -p "$GITHUB_WORKSPACE/repo"   # the board steps run there, even when the checkout failed
           [[ -z "$ISSUE" || "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
           [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
           [[ -z "$AIQ_JOB_ID" || "$AIQ_JOB_ID" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::bad job_id"; exit 1; }
@@ -554,7 +553,7 @@ jobs:
 
       # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
       - name: Repo finish hook
-        if: always() && inputs.review_sha == ''
+        if: always() && inputs.review_sha == '' && (steps.checkout.outcome == 'success' || steps.clone.outcome == 'success')
         continue-on-error: true
         working-directory: repo
         env:
@@ -607,7 +606,9 @@ jobs:
         id: board_final
         if: always() && inputs.project_owner != '' && steps.item.outputs.url != ''
         continue-on-error: true
-        working-directory: repo
+        # Without a checkout from this job, repo/ is missing or holds an earlier job's clone (maybe of
+        # another repo), whose gh_command wrapper must not run.
+        working-directory: ${{ (steps.checkout.outcome == 'success' || steps.clone.outcome == 'success') && 'repo' || '.' }}
         env:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
@@ -641,5 +642,5 @@ jobs:
       - name: Nobody was told
         if: always() && steps.finish.outputs.comment_failed == 'true'
         run: |
-          echo "::error title=Needs human, and nobody was told::This run needs a person, but its comment on the issue or PR failed (see the Result step). With a GitHub App, it needs Issues: write."
+          echo "::error title=Needs human, and nobody was told::This run needs a person (Needs human, or unpushed work), but its comment on the issue or PR failed (see the Result step). With a GitHub App, it needs Issues: write."
           exit 1

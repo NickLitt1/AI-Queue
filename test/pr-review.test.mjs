@@ -234,7 +234,7 @@ test("agent-job.yml: a reviewer gets the read-only token, and the PR is checked 
   assert.match(step("App token (read-only, for a review)"), /permission-contents: read\n {10}permission-issues: read\n {10}permission-pull-requests: read/);
   // v1 ignores permission-* and would hand the reviewer everything the App can do.
   assert.match(step("App token (read-only, for a review)"), /uses: actions\/create-github-app-token@v2\n/);
-  assert.match(step("Repo finish hook"), /if: always\(\) && inputs\.review_sha == ''\n/);
+  assert.match(step("Repo finish hook"), /if: always\(\) && inputs\.review_sha == '' && /);
   assert.match(step("Pin repo hooks"), /-z "\$REVIEW_SHA" && -f \.github\/ai-queue\/finish\.sh/);
   // A fix round may run for hours; the job's own token lasts one.
   assert.match(step("Leave the PR to a human"), /steps\.app_late\.outputs\.token/);

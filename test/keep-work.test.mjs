@@ -260,4 +260,9 @@ test("agent-job.yml: the checks run where they help", () => {
   assert.match(step("Keep the transcript on the runner"), /if: always\(\) && steps\.upload\.outcome == 'failure'/);
   assert.match(step("Nobody was told"), /if: always\(\) && steps\.finish\.outputs\.comment_failed == 'true'/);
   assert.match(step("Result"), /steps\.push\.outputs\.error/);
+  // Without this job's checkout, repo/ is missing or an earlier job's clone: nothing may run in it.
+  const checkedOut = "steps.checkout.outcome == 'success' || steps.clone.outcome == 'success'";
+  assert.ok(step('"Board: final column"').includes(`working-directory: \${{ (${checkedOut}) && 'repo' || '.' }}\n`));
+  assert.ok(step("Repo finish hook").includes(`(${checkedOut})`));
+  assert.doesNotMatch(step("Work item URL"), /mkdir[^\n]*\/repo/);
 });
