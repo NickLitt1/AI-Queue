@@ -3,13 +3,14 @@
 // and step outputs.
 //
 //   finish.mjs --exit <code> --result <result.json> [--outcome <job step outcome>] [--agent <name>] [--stderr <stderr.log>]
-//              [--setup-error <why the agent never started>]
+//              [--setup-error <why the agent never started>] [--unpushed <unpushed.txt from keep-unpushed.sh>]
 //              [--repo owner/name --issue N | --pr N --job-id ID --run-url URL]
 //
-// With --repo and an issue or PR, a run that ends in Needs human posts one comment there (the job
+// With --repo and an issue or PR, a run that ends in Needs human, or left unpushed commits, posts one
+// comment there (the job
 // id, the RESULT line, the run link), so the board card explains itself. Idempotent per job id via a
 // hidden marker. Uses gh (GH_TOKEN if set, else the host login), like track-pr.mjs; a failed
-// comment is a warning, never a failed step.
+// comment is a warning here, and output comment_failed=true makes the workflow's last step fail the run.
 // Outputs (to $GITHUB_OUTPUT): status, verdict, session_id, reason, gated_until (the date a
 // `gated-until=` token set for a Time gated run, else empty; the board's final-column step writes it
 // to the Gated until field, since only the board steps get a token that reaches the board).
@@ -18,9 +19,10 @@
 // A gated-until date must be after today in $AIQ_TZ (default UTC).
 // Summary (to $GITHUB_STEP_SUMMARY): a short table plus the agent's final message.
 import fs from "node:fs";
+import path from "node:path";
 import { loadAgent } from "../lib/agents.mjs";
 import { knownFailure } from "../lib/failure.mjs";
-import { needsHumanComment, needsHumanMarker } from "../lib/needs-human.mjs";
+import { needsHumanComment, needsHumanMarker, unpushedMarker } from "../lib/needs-human.mjs";
 import { applyExit, decideStatus, fmtDuration, parseHumanCategories, today } from "../lib/stream-format.mjs";
 import { ghFailure, runGh } from "../lib/gh-run.mjs";
 
@@ -62,6 +64,28 @@ if (known) decision = { status: "Failed", why: known };
 if (arg("--setup-error") && !resultEvent) decision = { status: "Failed", why: arg("--setup-error") };
 
 const r = decision.result;
+let unpushed = "";
+try {
+  unpushed = fs.readFileSync(arg("--unpushed"), "utf8").trim().split("\n").filter(Boolean)
+    .map((l) => l.split(" ")).map(([name, , n]) => `${name} (${n} commit${n === "1" ? "" : "s"})`).join(", ");
+} catch {
+  /* nothing unpushed */
+}
+// Where keep-unpushed.sh put the commits, from the file it writes next to unpushed.txt.
+let saved = "failed", savedIn = "";
+if (unpushed) {
+  try {
+    const state = fs.readFileSync(path.join(path.dirname(arg("--unpushed")), "unpushed-state"), "utf8").trim();
+    [, saved, savedIn = ""] = state.match(/^(artifact|runner|failed)(?: (.*))?$/) ?? [null, "failed"];
+  } catch {
+    /* it died before it could say */
+  }
+}
+const savedNote = {
+  artifact: "saved with the transcript",
+  runner: `not uploaded (they may hold a secret): work.bundle is on runner \`${process.env.RUNNER_NAME || "?"}\`, in \`${savedIn}\``,
+  failed: "**saving them failed**: they are only in the runner's checkout",
+}[saved];
 const outputs = {
   status: decision.status,
   verdict: r?.verdict ?? "",
@@ -82,6 +106,7 @@ const rows = [
   ["Why", decision.why],
   ...(outputs.gated_until ? [["Gated until", outputs.gated_until]] : []),
   ["Result", r?.line ?? "—"],
+  ...(unpushed ? [["Not pushed", `${unpushed}; ${savedNote}`]] : []),
   ["Turns", resultEvent?.num_turns ?? "—"],
   ["Duration", resultEvent ? fmtDuration(resultEvent.duration_ms) : "—"],
   ["Cost (API-equivalent)", resultEvent?.total_cost_usd != null ? `$${Number(resultEvent.total_cost_usd).toFixed(2)}` : "—"],
@@ -95,11 +120,12 @@ if (resultEvent?.result) {
   const last = String(resultEvent.result).slice(-6000);
   md += `\n### Final message\n\n\`\`\`\`text\n${last.replace(/````/g, "``​``")}\n\`\`\`\`\n`;
 }
-md += `\nFull transcript: the \`transcript\` artifact of this run (redacted).\n`;
+md += `\nFull transcript: the \`transcript\` artifact of this run (redacted), unless a note below says it is on the runner.\n`;
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 console.log(`finish: ${decision.status} (${decision.why})`);
 
-if (decision.status === "Needs human") commentNeedsHuman();
+// Unpushed work needs a person however the run ended: the bundle expires with the artifact.
+if (decision.status === "Needs human" || unpushed) commentNeedsHuman();
 
 function commentNeedsHuman() {
   const repo = arg("--repo");
@@ -114,17 +140,21 @@ function commentNeedsHuman() {
     if (!/^[A-Za-z0-9._-]{1,100}$/.test(jobId)) throw new Error("no usable --job-id or --run-url");
     if (runUrl && !/^https:\/\/[^\s]+$/.test(runUrl)) throw new Error("--run-url must be an https URL");
     const path = `repos/${repo}/issues/${number}/comments`;
-    const marker = needsHumanMarker(jobId);
+    // Unpushed work is per attempt: a re-run of the same job may leave its own.
+    const attempt = process.env.GITHUB_RUN_ATTEMPT || "1";
+    const marker = unpushed ? unpushedMarker(jobId, runId, attempt) : needsHumanMarker(jobId);
     const seen = gh(["api", path, "--paginate", "--jq", `.[] | select(.body | contains(${JSON.stringify(marker)})) | .id`]);
     if (seen.trim()) {
       console.log(`finish: ${repo}#${number} already explains job ${jobId}`);
       return;
     }
-    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl });
+    const body = needsHumanComment({ jobId, why: decision.why, line: r?.line ?? null, runUrl, unpushed, saved,
+      status: decision.status, runId, attempt });
     gh(["api", "-X", "POST", path, "-f", `body=${body}`, "--silent"]);
-    console.log(`finish: explained Needs human on ${repo}#${number}`);
+    console.log(`finish: explained ${decision.status} on ${repo}#${number}`);
   } catch (e) {
     console.log(`::warning title=Needs-human comment failed::${String(e.message).replace(/\r?\n/g, " ")}`);
+    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, "comment_failed=true\n");
   }
 }
 

@@ -9,6 +9,7 @@
 # - Prunes dependency-cache entries and this runner's Claude and Grok session files unused for
 #   AIQ_CACHE_DAYS (default 14). Sessions are kept that long so `resume_session` works on this runner;
 #   the run's transcript artifact is the lasting record.
+# - Prunes transcripts kept on this machine (keep-transcript.sh) older than AIQ_KEEP_DAYS (default 30).
 # Never fails the job: every step is best effort and reports what it did.
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -22,6 +23,9 @@ if [[ -n "$DIR" && -e "$DIR" ]]; then
   before="$(kb "$DIR")"
   if [[ "$AUTH" == host ]]; then
     bash "$HERE/checkout-target.sh" --remove "$DIR" && echo "cleanup: removed the job's worktree (${before:-?} KB)"
+  elif [[ ! -e "$DIR/.git" ]]; then
+    # A failed checkout. git here would reset and clean a parent directory's repo, if there is one.
+    echo "cleanup: $DIR is not a git checkout; left alone"
   else
     # Worktrees the agent added under this clone would keep their own copies: drop them too.
     git -C "$DIR" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}' | tail -n +2 | while read -r wt; do
@@ -35,6 +39,7 @@ if [[ -n "$DIR" && -e "$DIR" ]]; then
 fi
 
 bash "$HERE/deps-cache.sh" prune || true
+bash "$HERE/keep-transcript.sh" prune || true
 
 # Claude Code keeps sessions per working directory, named by the path with every non-alphanumeric
 # character turned into '-'.

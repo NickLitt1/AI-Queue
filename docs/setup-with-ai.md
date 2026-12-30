@@ -148,8 +148,8 @@ gh workflow run agent.yml -R <control> -f agent=<agent> -f repo=<repo> -f prompt
 gh run view <id> -R <control> --log | grep RESULT:
 ```
 
-It passes when the run is green and the log has the agent's `RESULT: PASS` line. That job doesn't push, so
-the first real job is what proves pushing works. Say so.
+It passes when the run is green and the log has the agent's `RESULT: PASS` line. Its "Check push
+access" step also proves that the runner can push to that repo, without creating anything.
 
 | Problem | Look at |
 |---|---|

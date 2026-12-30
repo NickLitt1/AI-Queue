@@ -130,7 +130,11 @@ on:
         type: boolean
         default: true
       explain_needs_human:
-        description: "When a run ends in Needs human, post one comment on the issue (or PR) with the job id, the RESULT line and the run link, so the board card says why."
+        description: "When a run ends in Needs human, or leaves commits that were not pushed, post one comment on the issue (or PR) with the job id, the RESULT line and the run link."
+        type: boolean
+        default: true
+      check_push:
+        description: "Before the agent starts, check that this runner can push to the target repo (a dry-run push), and stop if not. Turn off for jobs that only read."
         type: boolean
         default: true
       track_prs:
@@ -289,6 +293,30 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "target $TARGET_REPO${TARGET_REF:+@$TARGET_REF}, auth $auth, app $app"
 
+      # These two come before anything that needs access to the target, so a job that gets no access
+      # still has a result and a board column.
+      - name: Work item URL
+        id: item
+        run: |
+          out="$RUNNER_TEMP/aiq-out"; rm -rf "$out"; mkdir -p "$out"
+          echo "AIQ_OUT_DIR=$out" >> "$GITHUB_ENV"
+          [[ -z "$ISSUE" || "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
+          [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
+          [[ -z "$AIQ_JOB_ID" || "$AIQ_JOB_ID" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::bad job_id"; exit 1; }
+          # The board item: the issue when there is one (fix rounds keep their origin issue), else the PR.
+          if [[ -n "$ISSUE" ]]; then echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$PR" ]]; then echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"; fi
+          [[ -z "$PR" ]] || echo "pr_url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"
+          [[ -z "$ISSUE" ]] || echo "issue_url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ inputs.ai_queue_ref || job.workflow_sha || 'main' }}
+          path: aiq
+          persist-credentials: false
+
       # auth=app: a token scoped to the target repo; the agent pushes and calls gh as the App.
       - name: App token
         id: app
@@ -315,14 +343,6 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
 
-      - name: Fetch AI-Queue scripts
-        uses: actions/checkout@v4
-        with:
-          repository: NickLitt1/AI-Queue
-          ref: ${{ inputs.ai_queue_ref || job.workflow_sha || 'main' }}
-          path: aiq
-          persist-credentials: false
-
       # Before any of the PR's code is here: not a fork, still open, still at this commit.
       - name: Check the PR to review
         if: inputs.review_sha != ''
@@ -336,6 +356,7 @@ jobs:
       # auth=self / app: actions/checkout. With auth=self the run's GITHUB_TOKEN is NOT kept: the agent
       # pushes with the runner host's credentials, because PRs opened with GITHUB_TOKEN don't trigger CI.
       - name: Check out the target repo
+        id: checkout
         if: steps.target.outputs.auth != 'host'
         uses: actions/checkout@v4
         with:
@@ -361,24 +382,19 @@ jobs:
 
       # auth=host: a control repo working on another repo with the runner host's own git credentials.
       - name: Clone the target repo (host credentials)
+        id: clone
         if: steps.target.outputs.auth == 'host'
         env:
           TARGET_REF: ${{ inputs.review_sha || inputs.ref }}
         run: bash "$AIQ_HOME/bin/checkout-target.sh" "$TARGET_REPO" "$GITHUB_WORKSPACE/repo" "$TARGET_REF"
 
-      - name: Work item URL
-        id: item
-        run: |
-          out="$RUNNER_TEMP/aiq-out"; rm -rf "$out"; mkdir -p "$out"
-          echo "AIQ_OUT_DIR=$out" >> "$GITHUB_ENV"
-          [[ -z "$ISSUE" || "$ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
-          [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
-          [[ -z "$AIQ_JOB_ID" || "$AIQ_JOB_ID" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || { echo "::error::bad job_id"; exit 1; }
-          # The board item: the issue when there is one (fix rounds keep their origin issue), else the PR.
-          if [[ -n "$ISSUE" ]]; then echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$PR" ]]; then echo "url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"; fi
-          [[ -z "$PR" ]] || echo "pr_url=$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR" >> "$GITHUB_OUTPUT"
-          [[ -z "$ISSUE" ]] || echo "issue_url=$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE" >> "$GITHUB_OUTPUT"
+      # Same credentials as the agent's own push. Not in a review: that one must not be able to push.
+      - name: Check push access
+        id: push
+        if: inputs.check_push && inputs.review_sha == ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: bash "$AIQ_HOME/bin/check-push.sh" "$GITHUB_WORKSPACE/repo" "$TARGET_REPO"
 
       # Stops here, before any setup work, when the agent or model is no good.
       - name: Resolve agent
@@ -447,6 +463,14 @@ jobs:
         working-directory: repo
         run: bash "$AIQ_HOME/bin/run-agent.sh"
 
+      # Before Result, which reports them, and before Clean up, which deletes them.
+      - name: Keep unpushed commits
+        if: always() && inputs.review_sha == '' && steps.agent.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          AUTH: ${{ steps.target.outputs.auth }}
+        run: bash "$AIQ_HOME/bin/keep-unpushed.sh" "$GITHUB_WORKSPACE/repo" "$AUTH"
+
       - name: Result
         id: finish
         if: always()
@@ -455,7 +479,11 @@ jobs:
           # A review without a verdict is tried again by the watcher, which then tells a human itself.
           EXPLAIN: ${{ inputs.explain_needs_human && inputs.review_sha == '' }}
           AGENT: ${{ steps.spec.outputs.agent }}
-          SETUP_ERROR: ${{ steps.spec.outputs.error || steps.agent.outputs.error }}
+          SETUP_ERROR: >-
+            ${{ steps.spec.outputs.error || steps.push.outputs.error || steps.agent.outputs.error
+            || (steps.app.outcome == 'failure' || steps.app_read.outcome == 'failure') && 'no GitHub App token for the target repo: is the App installed on it?'
+            || (steps.checkout.outcome == 'failure' || steps.clone.outcome == 'failure') && 'could not check out the target repo: does this runner have access to it?'
+            || '' }}
           # Same identity as Track PR: the App token with auth=app, else the host's gh login.
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
@@ -468,7 +496,8 @@ jobs:
               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           fi
           node "$AIQ_HOME/bin/finish.mjs" --exit "$ec" --result "$AIQ_OUT_DIR/result.json" --outcome "$OUTCOME" \
-            --agent "$AGENT" --stderr "$AIQ_OUT_DIR/stderr.log" --setup-error "$SETUP_ERROR" "${nh_args[@]}"
+            --agent "$AGENT" --stderr "$AIQ_OUT_DIR/stderr.log" --setup-error "$SETUP_ERROR" \
+            --unpushed "$AIQ_OUT_DIR/unpushed.txt" "${nh_args[@]}"
 
       - name: Post the review
         id: post_review
@@ -524,7 +553,7 @@ jobs:
 
       # Repo-owned bookkeeping at job end (e.g. College Picks writes its job-status row here).
       - name: Repo finish hook
-        if: always() && inputs.review_sha == ''
+        if: always() && inputs.review_sha == '' && (steps.checkout.outcome == 'success' || steps.clone.outcome == 'success')
         continue-on-error: true
         working-directory: repo
         env:
@@ -551,6 +580,7 @@ jobs:
       # until the month resets) every run went red after the agent had passed
       # and the board was already right. Warn instead of failing the run.
       - name: Upload transcript
+        id: upload
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -561,14 +591,24 @@ jobs:
             ${{ runner.temp }}/aiq-out/result.json
             ${{ runner.temp }}/aiq-out/stderr.log
             ${{ runner.temp }}/aiq-out/prompt.md
+            ${{ runner.temp }}/aiq-out/unpushed.txt
+            ${{ runner.temp }}/aiq-out/work.bundle
           if-no-files-found: warn
           retention-days: ${{ inputs.artifact_retention_days }}
+
+      # outcome, not conclusion: continue-on-error turns the conclusion into success.
+      - name: Keep the transcript on the runner
+        if: always() && steps.upload.outcome == 'failure'
+        continue-on-error: true
+        run: bash "$AIQ_HOME/bin/keep-transcript.sh"
 
       - name: "Board: final column"
         id: board_final
         if: always() && inputs.project_owner != '' && steps.item.outputs.url != ''
         continue-on-error: true
-        working-directory: repo
+        # Without a checkout from this job, repo/ is missing or holds an earlier job's clone (maybe of
+        # another repo), whose gh_command wrapper must not run.
+        working-directory: ${{ (steps.checkout.outcome == 'success' || steps.clone.outcome == 'success') && 'repo' || '.' }}
         env:
           URL: ${{ steps.item.outputs.url }}
           STATUS: ${{ steps.finish.outputs.status || 'Failed' }}
@@ -594,4 +634,13 @@ jobs:
         env:
           AUTH: ${{ steps.target.outputs.auth }}
           AIQ_CACHE_DAYS: ${{ inputs.cache_days }}
+          AIQ_KEEP_DAYS: ${{ inputs.artifact_retention_days }}
         run: bash "$AIQ_HOME/bin/cleanup.sh" "$AUTH" "$GITHUB_WORKSPACE/repo"
+
+      # Last, so everything above still ran. The run needs a person and its comment didn't get through:
+      # a green run would hide that.
+      - name: Nobody was told
+        if: always() && steps.finish.outputs.comment_failed == 'true'
+        run: |
+          echo "::error title=Needs human, and nobody was told::This run needs a person (Needs human, or unpushed work), but its comment on the issue or PR failed (see the Result step). With a GitHub App, it needs Issues: write."
+          exit 1

@@ -50,6 +50,8 @@ To do it by hand, follow the same steps in [docs/setup-with-ai.md](docs/setup-wi
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
 | `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
 | `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |
+| `bin/check-push.sh` | Before the agent: stops the job when this runner can't push to the target repo |
+| `bin/keep-unpushed.sh`, `bin/keep-transcript.sh` | After it: save commits that weren't pushed; keep the transcript on the runner when its upload fails |
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
 | `agents/*.json`, `lib/agents.mjs`, `bin/agent-spec.mjs` | Agent files: how to run each agent's CLI ([docs/agents.md](docs/agents.md)) |
 | `bin/agent-test.mjs`, `.github/workflows/agent-test.yml` | Checks an agent on its runner before it gets work |
