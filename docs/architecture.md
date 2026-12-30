@@ -132,7 +132,8 @@ A target repo can shape its jobs without changing AI-Queue:
   `AIQ_SKILL`, `AIQ_ISSUE`, `AIQ_PR`, `AIQ_AGENT`, `AIQ_MODEL`, `AIQ_SESSION_ID`, `AIQ_RESULT_FILE`, `AIQ_RUN_URL`,
   `AIQ_STARTED_AT`, `AIQ_ENDED_AT`. For a repo's own bookkeeping, such as a job-status row its
   dispatchers read. Failures are warnings.
-- `.github/workflows` callers of `agent-job.yml` can also pass `extra_preamble` (a file with more rules, in the
+- A workflow you write yourself that calls `agent-job.yml` (not the template's `agent.yml`, which updates replace)
+  can also pass `extra_preamble` (a file with more rules, in the
   calling repo), and `track_prs: false` to leave the PRs an agent opens out of the CI wake.
 - `job_id`: a caller's id, shown in the run name and prompt, so a bot can find its run
   (`gh run list -w agent.yml --json displayTitle`).

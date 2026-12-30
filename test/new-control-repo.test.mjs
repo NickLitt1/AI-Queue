@@ -35,6 +35,13 @@ if (a[0] === "variable") { if (a[1] === "set") vars[a[2]] = a[a.indexOf("--body"
     vars: () => JSON.parse(fs.readFileSync(vars, "utf8")),
     head: () => git("-C", bare, "rev-parse", "main"),
     show: (f) => git("-C", bare, "show", `main:${f}`),
+    remove(f, message) {
+      const w = fs.mkdtempSync(path.join(dir, "w-"));
+      git("clone", "-q", bare, w);
+      git("-C", w, "rm", "-q", f);
+      git("-C", w, "commit", "-qm", message);
+      git("-C", w, "push", "-q", "origin", "HEAD");
+    },
     /** Someone changes a file in the control repo. */
     commit(f, change, message = "edit") {
       const w = fs.mkdtempSync(path.join(dir, "w-"));
@@ -77,6 +84,30 @@ test("an edited template file stops an update before anything changes, until --o
   }
   ok(s.run("--overwrite"));
   assert.equal(s.show(AGENT), fs.readFileSync(path.join(root, "template/control-repo", AGENT), "utf8").trim());
+});
+
+test("a board number needs its owner, and a rerun that sets a board says what it needs", () => {
+  const s = setup();
+  ok(s.run("--project-owner", "org", "--project-number", "3"));
+  const bad = s.run("--project-number", "5");
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /needs --project-owner/);
+  assert.deepEqual(s.vars(), { AIQ_PROJECT_OWNER: "org", AIQ_PROJECT_NUMBER: "3" });
+  const r = s.run("--project-owner", "org", "--project-number", "5");
+  ok(r);
+  assert.match(r.stdout, /org #5 is set[\s\S]*AIQ_BOARD_TOKEN/);
+  assert.equal(s.vars().AIQ_PROJECT_NUMBER, "5");
+});
+
+test("a removed template file counts as edited, one that is new in the template doesn't", () => {
+  const s = setup();
+  ok(s.run());
+  s.remove(AGENT, "AI-Queue control repo template (abc1234)");
+  ok(s.run());
+  s.remove(AGENT, "not wanted");
+  const r = s.run();
+  assert.equal(r.status, 4);
+  assert.match(r.stdout, /agent\.yml \(removed\)/);
 });
 
 test("a file that is only older than the template is updated; a dry run changes nothing", () => {

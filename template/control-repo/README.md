@@ -84,7 +84,8 @@ gh workflow run watch.yml -R <this-repo> -f dry_run=true               # see wha
 
 Every open PR in those repos from a branch of the repo itself is reviewed when its CI is green. Findings
 start a fix round, and the new commit is reviewed again, until a round is clear. Each round is a full
-agent job, so it uses your AI limits. Label a PR `ai-queue-off` to leave it alone. Nothing is merged
+agent job, so it uses your AI limits. Label a PR `ai-queue-off` to leave it alone
+(create the label once per repo: `gh label create ai-queue-off -R owner/name`). Nothing is merged
 unless you turn on auto-merge.
 Leave out a repo that has its own review loop.
 Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#reviews).

@@ -75,7 +75,8 @@ Skip to step 4 for hardened.
 **Login.** The person does this in their own terminal:
 
 - **Claude:** with a subscription, `claude setup-token`, then a line `CLAUDE_CODE_OAUTH_TOKEN=...` in
-  `~/.config/ai-queue/runner.env`. With API credit, `ANTHROPIC_API_KEY=...` there instead.
+  `~/.config/ai-queue/runner.env`. With API credit, `ANTHROPIC_API_KEY=...` there instead. For a quick trial, this
+  user's normal `claude` login works too.
 - **Grok:** `grok login --device-code`, or `XAI_API_KEY=...` in the same file.
 - **Another CLI:** its own login.
 
@@ -204,21 +205,25 @@ checkout of AI-Queue:
 bin/new-control-repo.sh --repo <control> --dry-run
 ```
 
-**OK first**, then the same without `--dry-run`. Settings stay. If someone edited the template's files, it shows
+**OK first**, then the same without `--dry-run`. Settings stay. New settings may
+need this update before they do anything. If someone edited the template's files, it shows
 the difference and stops; read it with the person before you use `--overwrite`. Hardened runners have their own
 update ([runner-setup.md](runner-setup.md), section 5).
 
 ### Reviews
 
-An agent reviews every PR in the repos you name once its CI is green, and findings start a fix round, until a
-round is clear. Each round is a full agent job, so it uses their AI limits. The repo needs CI on its PRs, and
+An agent reviews each PR in the repos you name once its CI is green, and findings start a fix round, until a
+round is clear. PRs from forks and drafts are left out, and so are other bots' PRs without the `ai-queue` label. Each round is a full agent job, so it uses their AI limits. The repo needs CI on its PRs, and
 the watcher (step 5) must run.
 
 ```sh
 gh variable set AIQ_REVIEW_REPOS -R <control> --body "<repo>"
-gh variable set AIQ_BOT_LOGIN -R <control> --body "<app name>[bot]"     # only when AIQ_APP_ID is set
+gh variable set AIQ_BOT_LOGIN -R <control> --body "<app-slug>[bot]"     # only when AIQ_APP_ID is set
 gh workflow run watch.yml -R <control> -f dry_run=true                  # its log says what it would review
 ```
+
+The slug is the last part of the App's page address. With two Apps, give both logins, comma-separated: a review
+posted by a login that isn't listed doesn't count, and is started again.
 
 ### Auto-merge
 

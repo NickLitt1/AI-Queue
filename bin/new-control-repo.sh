@@ -40,6 +40,7 @@ done
 [[ -z "$P_NUMBER" || "$P_NUMBER" =~ ^[0-9]+$ ]] || { echo "new-control-repo: --project-number must be a number" >&2; exit 2; }
 [[ -z "$P_OWNER" || -n "$P_NUMBER" || $BOARD == 1 ]] || { echo "new-control-repo: --project-owner needs --project-number (or --board)" >&2; exit 2; }
 [[ $BOARD == 0 || -n "$P_OWNER" ]] || P_OWNER="${REPO%%/*}"
+[[ -z "$P_NUMBER" || -n "$P_OWNER" ]] || { echo "new-control-repo: --project-number needs --project-owner (or --board): whose board is it?" >&2; exit 2; }
 [[ -d "$TEMPLATE" ]] || { echo "new-control-repo: template not found at $TEMPLATE" >&2; exit 2; }
 
 exists=0
@@ -71,7 +72,11 @@ if [[ $exists == 1 ]] && gh api "repos/$REPO/commits?per_page=1" >/dev/null 2>&1
   last="$(git -C "$work/repo" log -1 --format=%H --grep='^AI-Queue control repo template ([a-z0-9]*)$')"
   edited=()
   while IFS= read -r f; do
-    [[ -f "$work/repo/$f" ]] || continue
+    if [[ ! -f "$work/repo/$f" ]]; then
+      # New in the template, or removed or renamed here since?
+      if [[ -n "$last" ]] && git -C "$work/repo" cat-file -e "$last:$f" 2>/dev/null; then edited+=("$f (removed)"); fi
+      continue
+    fi
     cmp -s "$TEMPLATE/$f" "$work/repo/$f" && continue
     [[ -n "$last" ]] && git -C "$work/repo" diff --quiet "$last" HEAD -- "$f" && continue
     edited+=("$f")
@@ -80,7 +85,7 @@ if [[ $exists == 1 ]] && gh api "repos/$REPO/commits?per_page=1" >/dev/null 2>&1
     echo "new-control-repo: changed in $REPO, and different from the template:"
     printf '  %s\n' "${edited[@]}"
     if [[ $OVERWRITE == 0 ]]; then
-      for f in "${edited[@]}"; do git -C "$work/repo" --no-pager diff --no-index -- "$f" "$TEMPLATE/$f" || true; done
+      for f in "${edited[@]}"; do [[ -f "$work/repo/$f" ]] || continue; git -C "$work/repo" --no-pager diff --no-index -- "$f" "$TEMPLATE/$f" || true; done
       echo "new-control-repo: stopped, nothing changed. --overwrite drops the lines marked -. Most such edits can be a repo variable instead (README, Settings)." >&2
       exit 4
     fi
@@ -130,7 +135,16 @@ if [[ -n "${given[board]:-}" ]]; then
   setvar AIQ_PROJECT_NUMBER "$P_NUMBER"
 fi
 if [[ -n "${given[labels]:-}" ]]; then setvar AIQ_RUNNER_LABELS "$LABELS"; fi
-if [[ $update == 1 ]]; then echo "new-control-repo: $REPO is up to date"; exit 0; fi
+board_next() {
+  [[ -n "$P_NUMBER" ]] || { echo "none. Re-run with --board to set one up."; return; }
+  echo "$P_OWNER #$P_NUMBER is set$([[ $BOARD == 0 ]] || echo " (setup-board added a Board view with columns by Agent)"). Board moves use secret AIQ_BOARD_TOKEN (a classic PAT with project, plus repo, read:org and read:discussion for private repos) when set, else the runner host's gh, which then needs the project scope (gh auth refresh -s project)."
+}
+if [[ $update == 1 ]]; then
+  echo "new-control-repo: $REPO is up to date"
+  [[ -z "${given[board]:-}" ]] || echo "  Board: $(board_next)"
+  echo "  No runners or watcher yet? docs/setup-with-ai.md, steps 3 to 6."
+  exit 0
+fi
 
 cat <<EOF
 new-control-repo: done. Next:
@@ -142,7 +156,7 @@ new-control-repo: done. Next:
          --path-prepend "\$(dirname "\$(command -v node)")"
      and a timer that starts the watcher on time (GitHub's cron is best effort):
        runner/install-watch-timer.sh --repo $REPO
-  2. Board: $([[ -n "$P_NUMBER" ]] && echo "$P_OWNER #$P_NUMBER is set (setup-board added a Board view with columns by Agent). Board moves use secret AIQ_BOARD_TOKEN (a classic PAT with project, plus repo, read:org and read:discussion for private repos) when set, else the runner host's gh, which then needs the project scope (gh auth refresh -s project)." || echo "none. Re-run with --board to set one up.")
+  2. Board: $(board_next)
   3. Optional GitHub App: secrets AIQ_APP_ID and AIQ_APP_PRIVATE_KEY on $REPO.
   4. gh workflow run agent.yml -R $REPO -f repo=owner/name -f issue=N
 EOF
