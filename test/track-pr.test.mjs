@@ -73,7 +73,11 @@ process.exit(3);
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /::warning title=PR tracking failed::gh pr view: exit 3: no repo-scoped App token: no target repo/);
-  assert.match(fs.readFileSync(summary, "utf8"), /^PR tracking failed: gh pr view: exit 3: no repo-scoped App token: no target repo/m);
+  // Indented code block: GitHub's Markdown summary would drop `<owner>/<name>` from a plain line.
+  assert.equal(
+    fs.readFileSync(summary, "utf8"),
+    "PR tracking failed:\n\n    gh pr view: exit 3: no repo-scoped App token: no target repo: pass --repo <owner>/<name>\n",
+  );
 });
 
 test("the origin marker names the agent when the job did", () => {

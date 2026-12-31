@@ -71,9 +71,11 @@ try {
 } catch (e) {
   const msg = String(e.message).replace(/\r?\n/g, " ");
   // The step is continue-on-error, so a warning in the log is easy to miss and the PR is never watched.
+  // The summary is Markdown. An indented code block keeps a wrapper error such as `<owner>/<name>`,
+  // which GitHub would otherwise drop as an HTML tag.
   console.log(`::warning title=PR tracking failed::${msg}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `PR tracking failed: ${msg}\n`); } catch {}
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `PR tracking failed:\n\n    ${msg}\n`); } catch {}
   }
   process.exit(0);
 }

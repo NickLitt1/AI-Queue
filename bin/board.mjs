@@ -197,7 +197,10 @@ try {
   const msg = String(e.message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   console.log(`::warning title=Board update failed::${msg}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Board not updated: ${e.message}\n`); } catch {}
+    // Same as track-pr: the summary is Markdown, so a gh error goes in an indented code block
+    // and text like `<owner>/<name>` is not dropped.
+    const shown = String(e.message).replace(/\r?\n/g, " ");
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Board not updated:\n\n    ${shown}\n`); } catch {}
   }
   process.exit(1);
 }
