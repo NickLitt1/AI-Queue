@@ -160,27 +160,43 @@ saying which was chosen and why.
 
 It only considers `AIQ_AUTO_AGENTS`, in that order, and only an agent with a runner online. One with
 an idle runner comes first. Jobs already queued for an agent count against its idle runners, so a
-burst of dispatches spreads out instead of all landing on the same one. When several still have
+burst of dispatches spreads out instead of all landing on the same one. GitHub creates a job that
+`needs` another only after that dependency finishes, so a run can be chosen and still have no agent
+job while Board: Ready waits. Each pick is written to `reservations.json` on the control host (next
+to the governor state, `~/.local/state/ai-queue/`) and counted until that run's agent job exists.
+Choosing runs one at a time. A named agent's choose job is skipped, but its name carries the agent,
+so it counts the same way. Review runs (`review.yml`) count toward the same queues. When several still have
 room, the one with the most usage budget left wins, if the governor's pace is known: its `gap` is
 how far past the week's target (positive means over), so the agent furthest under it wins. An agent
 with no pace number loses to one that has one. With no numbers, the first in the list wins. When
 every candidate is busy, the shortest queue wins.
 
-`AIQ_REPO_MAX_ACTIVE` (empty = off) is how many queued or running `agent.yml` jobs one repo may have
+`AIQ_REPO_MAX_ACTIVE` (empty = off) is how many queued or running `agent.yml` and `review.yml` jobs one repo may have
 on one agent. Over the limit, auto chooses another agent. Over it on every candidate, the job queues
 as usual and does not fail.
 
-A named `agent`, `model` or `runner_labels` skips the choice; those jobs do not change. An empty
+A named `agent` skips the choice; that job does not change. A `model` skips it too, and `agent: auto`
+with a model is the same as an empty agent with that model: the model picks the agent, and the
+runners follow it (`grok-…` goes to the Grok runners). `agent: auto` together with `runner_labels`
+is refused, because that would run Claude's CLI on whatever host those labels name. An empty
 `agent` still means Claude, unless `AIQ_AUTO_DEFAULT` is exactly `true`. A fix round the watcher
 starts keeps the agent and model on the PR's origin marker, because the watcher names them. A
 choice that also names a PR stays with the agent that opened it, when that marker is from a trusted
-login (`AIQ_BOT_LOGIN`, or the login of the token the choose job uses). If the runner list can't be
+login (`AIQ_BOT_LOGIN`, or the login of the token the choose job uses). If the read fails, the job
+warns and chooses an agent anyway; it is not failed. If the runner list can't be
 read, the job runs on Claude and the summary says why. The job is not failed or dropped for it.
 
-The choose job reads this control repo's runners and `agent.yml` runs. It uses `AIQ_BOARD_TOKEN`
+The choose job reads this control repo's runners and its `agent.yml` and `review.yml` runs. It uses `AIQ_BOARD_TOKEN`
 when that secret is set, otherwise the control runner host's `gh` login. A classic token with
-`repo` can do both. A fine-grained token needs Administration: Read (list runners) and Actions:
-Read (the queue) on the control repo. The Actions `GITHUB_TOKEN` cannot list runners.
+`repo` can list runners, read the queue, and read pull requests on the target repos (that last one
+is what keeps a manual `auto` dispatch that names a PR on the agent that opened it). A fine-grained
+token needs Administration: Read (list runners) and Actions: Read (the queue) on the control repo,
+and Pull requests: Read on each target repo. On a hardened runner there is no `gh` login and the
+wrapper cannot mint a token for these calls, so `AIQ_BOARD_TOKEN` is required; without it every
+`auto` job runs on Claude ([runner-setup.md](runner-setup.md#agent-auto-on-a-hardened-host)).
+The Actions `GITHUB_TOKEN` cannot list runners. The reservation file lives on the control host, so
+every `aiq-control` runner has to share that home. A pick made on another host is read back from
+that choose job's log once the job has finished.
 
 Agent files come from the control repo, never the target repo: an agent file is a command the runner
 host executes, and agents can write to the target repo.

@@ -79,4 +79,5 @@ Run it again after a CLI update.
 - **With `text`**, the log shows what the CLI prints, and the summary has no turns, cost or session id.
   `RESULT:` must be in the last 20 non-empty lines. stderr is shown too and kept as `stderr.log`.
 - **Pace** doesn't know about a new agent until the governor's pace command reports it. `agent: auto` still runs an agent listed in `AIQ_AUTO_AGENTS`; with no pace number it treats that agent's budget as unknown and uses the list order.
+- **`auto` is reserved.** It means the queue chooses the agent. A file `agents/auto.json` is rejected.
 - `bin/cleanup.sh` prunes old Claude and Grok sessions only.

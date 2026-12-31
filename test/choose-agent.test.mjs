@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  agentForLabels, budgetFromPace, chooseAgent, countAgentJobs, originAuthor, parseJsonValues, repoFromTitle, runnerLabelsFor, runnersByAgent,
+  CHOOSE_JOB_NAME, agentForLabels, budgetFromPace, choiceFromLog, chooseAgent, countAgentJobs, originAuthor, parseJsonValues,
+  reconcileReservations, repoFromTitle, runnerLabelsFor, runnerLabelsOutput, runnersByAgent,
 } from "../lib/choose-agent.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -156,6 +157,60 @@ test("queued jobs count, in-progress jobs count only toward the repo's active to
   assert.equal(repoFromTitle("watch"), "");
 });
 
+test("a finished choose and a queued Ready job count once the pick is reserved, and not twice once the agent job exists", () => {
+  const labels = { claude: ["claude-agent"], grok: ["grok-agent"] };
+  const runs = [{
+    id: 5,
+    title: "agent o/widgets #1",
+    jobs: [
+      { name: "Choose agent [agent=auto]", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+      { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+    ],
+  }];
+  // The jobs API has no agent job yet, so with no reservation the queue is empty.
+  assert.deepEqual(countAgentJobs(runs, labels, "o/widgets").queued, { claude: 0, grok: 0 });
+  const held = [{ runId: 5, agent: "claude", repo: "o/widgets" }];
+  assert.deepEqual(countAgentJobs(runs, labels, "o/widgets", "", held), {
+    queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+  runs[0].jobs.push({ name: "agent #1", status: "waiting", labels: ["claude-agent"] });
+  assert.deepEqual(countAgentJobs(runs, labels, "o/widgets", "", held), {
+    queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+  // A named agent wears its name on the skipped choose job, so it counts with no reservation.
+  const named = [{
+    id: 6,
+    title: "agent o/widgets #2",
+    jobs: [
+      { name: "Choose agent [agent=grok]", status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
+      { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+    ],
+  }];
+  assert.deepEqual(countAgentJobs(named, labels, "o/widgets").queued, { claude: 0, grok: 1 });
+  assert.equal(CHOOSE_JOB_NAME.test("Choose agent [agent=grok]"), true);
+  assert.equal(choiceFromLog("choose-agent: queue status queued not read\nchoose-agent: grok: idle runner\n"), "grok");
+  assert.equal(choiceFromLog("::warning title=choose-agent::nope"), "");
+});
+
+test("reservations drop once the agent job exists, the run finishes, or they get old", () => {
+  const labels = { claude: ["claude-agent"], grok: ["grok-agent"] };
+  const saved = {
+    5: { agent: "claude", repo: "o/widgets", at: "2026-12-31T00:00:00Z" },
+    6: { agent: "grok", repo: "o/widgets", at: "2026-12-31T00:00:00Z" },
+    7: { agent: "claude", repo: "o/other", at: "2026-12-31T00:00:00Z" },
+    8: { agent: "claude", repo: "o/old", at: "2020-01-01T00:00:00Z" },
+  };
+  const runs = [
+    { id: 5, jobs: [{ status: "completed", labels: ["aiq-control"] }, { status: "waiting", labels: ["claude-agent"] }] },
+    { id: 6, jobs: [{ status: "queued", labels: ["aiq-control"] }] },
+  ];
+  const now = Date.parse("2026-12-31T01:00:00Z");
+  assert.deepEqual(reconcileReservations(saved, runs, labels, { now }), {
+    6: { agent: "grok", repo: "o/widgets", at: "2026-12-31T00:00:00Z" },
+  });
+  assert.deepEqual(Object.keys(reconcileReservations(saved, runs, labels, { complete: false, now })).sort(), ["6", "7"]);
+});
+
 test("runner labels follow the workflow: Claude and Grok can be overridden, another agent is <name>-agent", () => {
   assert.deepEqual(runnerLabelsFor("claude"), ["claude-agent"]);
   assert.deepEqual(runnerLabelsFor("claude", { claude: '["mine"]' }), ["mine"]);
@@ -163,6 +218,17 @@ test("runner labels follow the workflow: Claude and Grok can be overridden, anot
   assert.deepEqual(runnerLabelsFor("codex"), ["codex-agent"]);
   assert.deepEqual(runnerLabelsFor("auto"), ["claude-agent"]);
   assert.deepEqual(runnerLabelsFor("claude", { claude: "nope" }), ["claude-agent"]);
+  // fromJSON accepts a JSON string and any label text; runs-on does too. The value is not rewritten.
+  assert.deepEqual(runnerLabelsFor("claude", { claude: '["team:ai"]' }), ["team:ai"]);
+  assert.deepEqual(runnerLabelsFor("claude", { claude: '"my-runner"' }), ["my-runner"]);
+  assert.equal(runnerLabelsOutput("claude", { claude: '["team:ai"]' }), '["team:ai"]');
+  assert.equal(runnerLabelsOutput("claude", { claude: '"my-runner"' }), '"my-runner"');
+  assert.equal(runnerLabelsOutput("claude", { claude: "nope" }), '["claude-agent"]');
+  assert.equal(agentForLabels(["claude-agent"], { claude: ["Claude-Agent"] }), "claude");
+  assert.deepEqual(runnersByAgent(
+    [{ status: "online", busy: false, labels: ["claude-agent"] }],
+    { claude: ["Claude-Agent"] },
+  ), { claude: { online: 1, busy: 0 } });
 });
 
 test("the origin marker keeps a fix round on its author, and only from a trusted login", () => {
@@ -204,15 +270,22 @@ if (key.includes("actions/runners") && spec.failRunners) fail(spec.failRunners);
 if (key.startsWith("api user")) { process.stdout.write((spec.login || "me") + "\\n"); process.exit(0); }
 if (key.includes("/comments")) { process.stdout.write(spec.comments || ""); process.exit(0); }
 if (key.includes("actions/runners")) { process.stdout.write(spec.runners || ""); process.exit(0); }
+if (key.includes("/jobs/") && key.includes("/logs")) {
+  const id = (key.match(/jobs\\/(\\d+)\\/logs/) || [])[1];
+  process.stdout.write((spec.logs && spec.logs[id]) || "");
+  process.exit(0);
+}
 if (key.includes("/jobs")) {
   const id = (key.match(/runs\\/(\\d+)\\/jobs/) || [])[1];
   const run = (spec.runs || []).find((r) => String(r.id) === id);
   process.stdout.write((run?.jobs || []).map((j) => JSON.stringify(j)).join("\\n"));
   process.exit(0);
 }
-if (key.includes("workflows/agent.yml/runs")) {
+if (key.includes("workflows/") && key.includes("/runs")) {
+  const wf = (key.match(/workflows\\/([^/]+)\\/runs/) || [])[1];
+  const want = wf === "review.yml" ? "review" : "agent";
   const status = (key.match(/status=([a-z_]+)/) || [])[1];
-  const runs = (spec.runs || []).filter((r) => r.status === status);
+  const runs = (spec.runs || []).filter((r) => r.status === status && (r.workflow || "agent") === want);
   process.stdout.write(runs.map((r) => JSON.stringify({ id: r.id, title: r.title })).join("\\n"));
   process.exit(0);
 }
@@ -232,6 +305,7 @@ function runChoose(spec, env = {}) {
   if (spec.pace) {
     fs.writeFileSync(state, JSON.stringify({ updatedAt: new Date().toISOString(), pace: { ais: spec.pace } }));
   }
+  const reservations = path.join(g.dir, "reservations.json");
   const r = spawnSync(process.execPath, [path.join(root, "bin/choose-agent.mjs")], {
     encoding: "utf8",
     env: {
@@ -242,6 +316,7 @@ function runChoose(spec, env = {}) {
       GITHUB_REPOSITORY: "o/ops",
       GITHUB_RUN_ID: "99",
       AIQ_GOVERNOR_STATE: spec.pace ? state : path.join(g.dir, "missing.json"),
+      AIQ_RESERVATIONS: reservations,
       AIQ_AUTO_AGENTS: "claude,grok",
       GH_TOKEN: "ghp_supersecrettokenvalue",
       ...env,
@@ -253,7 +328,7 @@ function runChoose(spec, env = {}) {
     const i = l.indexOf("=");
     return [l.slice(0, i), l.slice(i + 1)];
   }));
-  return { ...r, fields, summary, calls: g.calls() };
+  return { ...r, fields, summary, calls: g.calls(), reservations };
 }
 
 test("the choose script writes the agent, the summary line, and never the token", () => {
@@ -307,4 +382,80 @@ test("a fix round stays with the origin agent and does not need the runner list"
   assert.equal(r.fields.runner_labels, '["codex-agent"]');
   assert.match(r.summary, /fix round stays/);
   assert.equal(r.calls.some((c) => c.includes("actions/runners")), false);
+  assert.equal(JSON.parse(fs.readFileSync(r.reservations, "utf8"))["99"].agent, "codex");
+});
+
+test("labels fromJSON accepts are passed through, and matched without regard to case", () => {
+  const colon = runChoose({
+    runners: [runner("online", false, "team:ai"), runner("online", false, "grok-agent")].join("\n"),
+  }, { AIQ_RUNNER_LABELS: '["team:ai"]' });
+  assert.equal(colon.status, 0, colon.stderr);
+  assert.equal(colon.fields.agent, "claude");
+  assert.equal(colon.fields.runner_labels, '["team:ai"]');
+
+  const one = runChoose({
+    runners: [runner("online", false, "my-runner"), runner("online", false, "grok-agent")].join("\n"),
+  }, { AIQ_RUNNER_LABELS: '"my-runner"' });
+  assert.equal(one.fields.agent, "claude");
+  assert.equal(one.fields.runner_labels, '"my-runner"');
+
+  const caseless = runChoose({
+    runners: [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+  }, { AIQ_RUNNER_LABELS: '["Claude-Agent"]' });
+  assert.equal(caseless.fields.agent, "claude");
+  assert.equal(caseless.fields.runner_labels, '["Claude-Agent"]');
+});
+
+test("a pick with no agent job yet is remembered, so the next dispatch does not pick it again", () => {
+  const runners = [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n");
+  const first = runChoose({ runners }, { GITHUB_RUN_ID: "10" });
+  assert.equal(first.fields.agent, "claude");
+  assert.equal(JSON.parse(fs.readFileSync(first.reservations, "utf8"))["10"].agent, "claude");
+  const second = runChoose({
+    runners,
+    runs: [{
+      id: 10,
+      status: "in_progress",
+      title: "agent o/widgets #1",
+      jobs: [
+        { name: "Choose agent [agent=auto]", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+        { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+      ],
+    }],
+  }, { GITHUB_RUN_ID: "11", AIQ_RESERVATIONS: first.reservations });
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.equal(second.fields.agent, "grok");
+});
+
+test("a pick made on another host is read back from the choose job's log", () => {
+  const r = runChoose({
+    runners: [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+    runs: [{
+      id: 10,
+      status: "in_progress",
+      title: "agent o/widgets #1",
+      jobs: [
+        { id: 501, name: "Choose agent [agent=auto]", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+        { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+      ],
+    }],
+    logs: { 501: "choose-agent: claude: idle runner\n" },
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.fields.agent, "grok");
+  assert.ok(r.calls.some((c) => c.includes("jobs/501/logs")));
+});
+
+test("review jobs on an agent's runners count toward its queue", () => {
+  const r = runChoose({
+    runners: [runner("online", true, "claude-agent"), runner("online", true, "grok-agent")].join("\n"),
+    runs: [
+      { id: 3, status: "queued", workflow: "review", title: "review o/widgets PR #1 round 1", jobs: [{ status: "queued", labels: ["claude-agent"] }] },
+      { id: 4, status: "queued", workflow: "review", title: "review o/widgets PR #2 round 1", jobs: [{ status: "queued", labels: ["claude-agent"] }] },
+    ],
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.fields.agent, "grok");
+  assert.match(r.summary, /shortest queue/);
+  assert.ok(r.calls.some((c) => c.includes("workflows/review.yml/runs")));
 });

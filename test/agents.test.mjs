@@ -54,6 +54,13 @@ test("resolveAgent: agent, model, both or neither", () => {
   assert.equal(pick({ agent: "codex", model: "o9" }), "codex:o9");
 });
 
+test("auto is reserved: it means the queue chooses, so agents/auto.json is not an agent", () => {
+  const userDir = agentsDir({ auto: minimal() });
+  assert.throws(() => loadAgent("auto", userDir), /reserved/);
+  assert.ok(!listAgents(userDir).includes("auto"));
+  assert.throws(() => resolveAgent({ agent: "auto", userDir }), /reserved/);
+});
+
 test("resolveAgent: anything it can't place is an error, never a guess", () => {
   const userDir = agentsDir({ codex: minimal(), claude: minimal() });
   const fails = (x, re) => assert.throws(() => resolveAgent({ userDir, ...x }), re);

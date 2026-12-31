@@ -197,6 +197,25 @@ Remove the runner in GitHub (Settings → Actions → Runners), then install the
 if you want it. When no hardened runner is left, `sudo userdel -r <runner-user>` and
 `sudo rm -r /opt/ai-queue` remove the user (with its App key and cache) and the shared helper.
 
+## agent: auto on a hardened host
+
+A hardened host has no `gh` login. The `agent: auto` choose job lists the control repo's runners
+and its `agent.yml` and `review.yml` runs, and, when a dispatch names a PR, reads that repo's
+pull-request comments so the job stays with the agent that opened it. The `gh` wrapper only mints
+an App token when the command names a repo (`-R`, `GH_REPO`, the job's target, or the checkout's
+origin). These calls don't, so nothing is minted. The App in section 1 also has no Administration
+permission, which listing runners needs.
+
+Set `AIQ_BOARD_TOKEN` on the control repo or every `auto` job runs on Claude and the summary says
+the runner list couldn't be read. A classic PAT needs `repo` (runners, the queue, and pull requests
+on the target repos). A fine-grained token needs **Administration: Read** and **Actions: Read** on
+the control repo, and **Pull requests: Read** on each target repo.
+
+Each pick is recorded in `~/.local/state/ai-queue/reservations.json` (the runner user's home, next
+to the governor state) until that run's agent job exists, and choosing runs one at a time. Every
+runner with the control labels has to share that home, so the next choose sees the pick. A pick
+made on another host is read back from that job's log once it has finished.
+
 ## CI
 
 `.github/workflows/runner-from-scratch.yml` runs this installer on a clean GitHub-hosted Ubuntu VM

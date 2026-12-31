@@ -6,6 +6,7 @@
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=grok     # Grok Build
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=codex    # your agents/codex.json
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=auto     # the queue picks (AIQ_AUTO_AGENTS)
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=auto -f model=grok-4  # the model picks, as if agent were empty
 #   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
 #   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f runner_labels='["claude-agent","big-host"]'
@@ -15,8 +16,8 @@
 # for Grok, default ["grok-agent"]; any other agent runs on ["<agent>-agent"]),
 # AIQ_AUTO_AGENTS (comma list `agent: auto` may choose, in preference order; empty = auto runs
 # on Claude), AIQ_AUTO_DEFAULT (`true` makes an empty agent mean auto; otherwise empty stays
-# Claude), AIQ_REPO_MAX_ACTIVE (optional cap on queued or running jobs one repo may have per
-# agent), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
+# Claude), AIQ_REPO_MAX_ACTIVE (optional cap on queued or running agent and review jobs one repo
+# may have per agent), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
@@ -79,9 +80,17 @@ jobs:
   # A short job on the control runner. A named agent, model or runner_labels skips it, and so does
   # an empty agent unless AIQ_AUTO_DEFAULT is true (empty keeps meaning Claude). The job always
   # exits 0: a choice that can't be made runs on Claude, and the summary says why.
+  # The name keeps the requested agent, so a named dispatch still counts while its agent job
+  # doesn't exist yet (GitHub creates that job only after Board: Ready finishes). `auto` is not
+  # an agent name: the pick itself is recorded on the control host.
   pick:
-    name: Choose agent
+    name: Choose agent [agent=${{ inputs.agent || (vars.AIQ_AUTO_DEFAULT == 'true' && 'auto' || 'claude') }}]
     if: ${{ inputs.model == '' && inputs.runner_labels == '' && (inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) }}
+    # One choose at a time, including when several control runners are online. The next one then
+    # sees this pick's reservation. Don't cancel: a waiting dispatch is a real job.
+    concurrency:
+      group: aiq-choose
+      cancel-in-progress: false
     runs-on: ${{ fromJSON(vars.AIQ_CONTROL_LABELS || '["aiq-control"]') }}
     timeout-minutes: 5
     continue-on-error: true
@@ -132,13 +141,27 @@ jobs:
             if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$why" >> "$GITHUB_STEP_SUMMARY"; fi
           }
           if [[ "${SCRIPTS_OK}" != "success" ]] || ! node aiq/bin/choose-agent.mjs; then
+            echo "choose-agent: ${why}"
             fallback
           fi
 
+  # agent=auto with runner_labels would run Claude's CLI on whatever host those labels name.
+  reject:
+    name: Reject auto with runner_labels
+    if: ${{ inputs.agent == 'auto' && inputs.runner_labels != '' }}
+    runs-on: ${{ fromJSON(vars.AIQ_CONTROL_LABELS || '["aiq-control"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Refuse
+        run: |
+          echo "::error title=choose-agent::agent auto cannot take runner_labels; name the agent, or leave runner_labels empty"
+          exit 1
+
   agent:
-    needs: pick
+    needs: [pick, reject]
     # A skipped choose (a named agent) must not skip the job, and neither must a failed one.
-    if: ${{ !cancelled() }}
+    # A failed reject (auto combined with runner_labels) must.
+    if: ${{ !cancelled() && needs.reject.result != 'failure' }}
     uses: NickLitt1/AI-Queue/.github/workflows/agent-job.yml@main
     with:
       repo: ${{ inputs.repo }}
@@ -148,8 +171,9 @@ jobs:
       skill: ${{ inputs.skill }}
       job_id: ${{ inputs.job_id }}
       prompt: ${{ inputs.prompt }}
-      # `auto` with no output (the choose job failed before it could write) is Claude, never the name auto.
-      agent: ${{ needs.pick.outputs.agent || (inputs.agent == 'auto' && 'claude' || inputs.agent) }}
+      # A model with agent `auto` is left empty, so the model picks the agent (same as no agent).
+      # `auto` with no model and no choose output is Claude, never the name auto. Any other agent passes through.
+      agent: ${{ needs.pick.outputs.agent || (inputs.agent != 'auto' && inputs.agent) || (inputs.model == '' && inputs.agent == 'auto' && 'claude') || '' }}
       model: ${{ inputs.model || needs.pick.outputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default
@@ -157,7 +181,7 @@ jobs:
       runner_labels: >-
         ${{ inputs.runner_labels
         || needs.pick.outputs.runner_labels
-        || (inputs.agent == 'grok' || !inputs.agent && startsWith(inputs.model, 'grok')) && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]')
+        || (inputs.agent == 'grok' || (inputs.agent == 'auto' || !inputs.agent) && startsWith(inputs.model, 'grok')) && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]')
         || inputs.agent && inputs.agent != 'claude' && inputs.agent != 'auto' && format('["{0}-agent"]', inputs.agent)
         || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}

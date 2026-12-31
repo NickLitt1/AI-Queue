@@ -25,6 +25,24 @@ test("the README's layout table has every script", () => {
   assert.deepEqual(files.filter((f) => !readme.includes(`\`${f}\``)), []);
 });
 
+test("auto's token, queue and control-runner notes say what a person has to set", () => {
+  const readme = read("template/control-repo/README.md");
+  const control = readme.match(/\| `AIQ_CONTROL_LABELS` \| ([^|]+)/)[1];
+  const bot = readme.match(/\| `AIQ_BOT_LOGIN` \| ([^|]+)/)[1];
+  assert.match(control, /choose/);
+  assert.match(bot, /auto/);
+  assert.match(readme, /Pull requests: Read/);
+  const arch = read("docs/architecture.md");
+  assert.match(arch, /Pull requests: Read/);
+  assert.match(arch, /review\.yml/);
+  assert.match(arch, /reservations\.json/);
+  const setup = read("docs/runner-setup.md");
+  assert.match(setup, /AIQ_BOARD_TOKEN/);
+  assert.match(setup, /Pull requests: Read/);
+  assert.match(setup, /Administration: Read/);
+  assert.match(read("docs/agents.md"), /`auto` is reserved/);
+});
+
 test("links between the docs lead to a file and a heading that exist", () => {
   // GitHub's heading ids.
   const ids = (f) => [...read(f).matchAll(/^#+ (.+)$/gm)].map(([, h]) => h.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replace(/ /g, "-"));

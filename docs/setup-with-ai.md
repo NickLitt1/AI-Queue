@@ -221,7 +221,9 @@ gh variable set AIQ_AUTO_AGENTS -R <control> --body "claude,grok"
 
 Then dispatch with `-f agent=auto`. `AIQ_AUTO_DEFAULT=true` makes an empty `agent` mean the same
 thing. The control repo's README has the rest: the per-repo limit, and the token permission for
-reading runners (a classic `AIQ_BOARD_TOKEN` with `repo` already has it). The control repo's
+reading runners and the target repos' pull requests (a classic `AIQ_BOARD_TOKEN` with `repo` already
+has both). A hardened control host has no `gh` login, so `auto` needs that secret
+([runner-setup.md](runner-setup.md#agent-auto-on-a-hardened-host)). The control repo's
 `agent.yml` has to be the current template (`bin/new-control-repo.sh`); an older copy has no
 choose job. Fix rounds still go to the agent that opened the PR.
 Details: [architecture.md](architecture.md#agent-auto).
