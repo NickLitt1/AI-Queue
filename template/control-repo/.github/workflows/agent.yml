@@ -5,13 +5,18 @@
 #   gh workflow run agent.yml -f repo=owner/name -f prompt="..." -f model=opus
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=grok     # Grok Build
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=codex    # your agents/codex.json
+#   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=auto     # the queue picks (AIQ_AUTO_AGENTS)
 #   gh workflow run agent.yml -f repo=owner/name -f skill=ship -f issue=123   # the repo's own skill
 #   gh workflow run agent.yml -f repo=owner/name -f skill=fix-round -f pr=45
 #   gh workflow run agent.yml -f repo=owner/name -f issue=123 -f runner_labels='["claude-agent","big-host"]'
 #
 # Settings (repo variables): AIQ_ALLOWED_REPOS (comma list; empty = any repo the runner host can
 # reach), AIQ_RUNNER_LABELS (JSON, default ["claude-agent"]), AIQ_GROK_RUNNER_LABELS (JSON,
-# for Grok, default ["grok-agent"]; any other agent runs on ["<agent>-agent"]), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
+# for Grok, default ["grok-agent"]; any other agent runs on ["<agent>-agent"]),
+# AIQ_AUTO_AGENTS (comma list `agent: auto` may choose, in preference order; empty = auto runs
+# on Claude), AIQ_AUTO_DEFAULT (`true` makes an empty agent mean auto; otherwise empty stays
+# Claude), AIQ_REPO_MAX_ACTIVE (optional cap on queued or running jobs one repo may have per
+# agent), AIQ_PROJECT_OWNER / AIQ_PROJECT_NUMBER
 # (board; empty = no board), AIQ_PROJECTS (JSON {"owner/repo": N}: per-repo boards),
 # AIQ_PROJECT_FIELD (default Agent).
 # Optional secrets AIQ_APP_ID / AIQ_APP_PRIVATE_KEY: the agent pushes as your GitHub App instead of
@@ -51,7 +56,7 @@ on:
         required: false
         type: string
       agent:
-        description: "claude (default), grok, or one of this repo's agents/<name>.json"
+        description: "claude (default), grok, auto, or one of this repo's agents/<name>.json. auto picks from AIQ_AUTO_AGENTS"
         required: false
         type: string
       model:
@@ -71,7 +76,69 @@ permissions:
   contents: read
 
 jobs:
+  # A short job on the control runner. A named agent, model or runner_labels skips it, and so does
+  # an empty agent unless AIQ_AUTO_DEFAULT is true (empty keeps meaning Claude). The job always
+  # exits 0: a choice that can't be made runs on Claude, and the summary says why.
+  pick:
+    name: Choose agent
+    if: ${{ inputs.model == '' && inputs.runner_labels == '' && (inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) }}
+    runs-on: ${{ fromJSON(vars.AIQ_CONTROL_LABELS || '["aiq-control"]') }}
+    timeout-minutes: 5
+    continue-on-error: true
+    outputs:
+      agent: ${{ steps.choose.outputs.agent }}
+      model: ${{ steps.choose.outputs.model }}
+      runner_labels: ${{ steps.choose.outputs.runner_labels }}
+      why: ${{ steps.choose.outputs.why }}
+    steps:
+      - name: Fetch AI-Queue scripts
+        id: scripts
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: main
+          path: aiq
+          sparse-checkout: |
+            bin
+            lib
+            agents
+          persist-credentials: false
+      - name: Choose the agent
+        id: choose
+        if: ${{ !cancelled() }}
+        env:
+          AIQ_AUTO_AGENTS: ${{ vars.AIQ_AUTO_AGENTS }}
+          AIQ_REPO_MAX_ACTIVE: ${{ vars.AIQ_REPO_MAX_ACTIVE }}
+          AIQ_RUNNER_LABELS: ${{ vars.AIQ_RUNNER_LABELS }}
+          AIQ_GROK_RUNNER_LABELS: ${{ vars.AIQ_GROK_RUNNER_LABELS }}
+          AIQ_BOT_LOGIN: ${{ vars.AIQ_BOT_LOGIN }}
+          AIQ_CHOOSE_REPO: ${{ inputs.repo }}
+          PR: ${{ inputs.pr }}
+          # Empty when unset: bin/choose-agent.mjs drops it (and GITHUB_TOKEN) so gh uses the host login.
+          GH_TOKEN: ${{ secrets.AIQ_BOARD_TOKEN }}
+          SCRIPTS_OK: ${{ steps.scripts.outcome }}
+        run: |
+          set -uo pipefail
+          why="claude: the choice could not be made, so this job runs on Claude"
+          fallback() {
+            echo "::warning title=choose-agent::${why}"
+            {
+              echo "agent=claude"
+              echo "model="
+              printf 'runner_labels=%s\n' "${AIQ_RUNNER_LABELS:-[\"claude-agent\"]}"
+              printf 'why=%s\n' "$why"
+            } >> "$GITHUB_OUTPUT"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$why" >> "$GITHUB_STEP_SUMMARY"; fi
+          }
+          if [[ "${SCRIPTS_OK}" != "success" ]] || ! node aiq/bin/choose-agent.mjs; then
+            fallback
+          fi
+
   agent:
+    needs: pick
+    # A skipped choose (a named agent) must not skip the job, and neither must a failed one.
+    if: ${{ !cancelled() }}
     uses: NickLitt1/AI-Queue/.github/workflows/agent-job.yml@main
     with:
       repo: ${{ inputs.repo }}
@@ -81,15 +148,17 @@ jobs:
       skill: ${{ inputs.skill }}
       job_id: ${{ inputs.job_id }}
       prompt: ${{ inputs.prompt }}
-      agent: ${{ inputs.agent }}
-      model: ${{ inputs.model }}
+      # `auto` with no output (the choose job failed before it could write) is Claude, never the name auto.
+      agent: ${{ needs.pick.outputs.agent || (inputs.agent == 'auto' && 'claude' || inputs.agent) }}
+      model: ${{ inputs.model || needs.pick.outputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       # A dispatch may pin its job to runners carrying more labels (e.g. one host's); empty = the default
-      # for the agent: <agent>-agent.
+      # for the agent: <agent>-agent. The choose job's labels win over that when it ran.
       runner_labels: >-
         ${{ inputs.runner_labels
+        || needs.pick.outputs.runner_labels
         || (inputs.agent == 'grok' || !inputs.agent && startsWith(inputs.model, 'grok')) && (vars.AIQ_GROK_RUNNER_LABELS || '["grok-agent"]')
-        || inputs.agent && inputs.agent != 'claude' && format('["{0}-agent"]', inputs.agent)
+        || inputs.agent && inputs.agent != 'claude' && inputs.agent != 'auto' && format('["{0}-agent"]', inputs.agent)
         || vars.AIQ_RUNNER_LABELS || '["claude-agent"]' }}
       ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       project_owner: ${{ vars.AIQ_PROJECT_OWNER }}

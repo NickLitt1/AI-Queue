@@ -15,7 +15,8 @@ need no file.
 
 2. Install and log in to the CLI on a runner host, with a runner labelled `<name>-agent`.
 3. Check it: `gh workflow run agent-test.yml -f agent=<name>`
-4. Use it: `gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=<name>`
+4. Use it: `gh workflow run agent.yml -f repo=owner/name -f issue=123 -f agent=<name>`.
+   Add `<name>` to `AIQ_AUTO_AGENTS` to let `agent: auto` choose it (see the repo README).
 
 Never put keys or tokens in these files; they go in `~/.config/ai-queue/runner.env` on the runner host.
 

@@ -14,13 +14,45 @@ gh workflow run agent.yml -R <this-repo> -f repo=owner/name -f issue=123
 gh run watch -R <this-repo>
 ```
 
-Jobs run on Claude. Add `-f agent=grok` for Grok Build, or `-f agent=<name>` for any agent you add in
-[`agents/`](agents/README.md). `-f model=<m>` picks that agent's model.
+Jobs run on Claude. Add `-f agent=grok` for Grok Build, `-f agent=<name>` for any agent you add in
+[`agents/`](agents/README.md), or `-f agent=auto` to let the queue choose (below). `-f model=<m>`
+picks that agent's model.
 
 The result is in the run: the live log, the job summary (`RESULT:` line, cost, session id) and the
 `transcript` artifact. With a board configured, the item's `Agent` field moves Running → Done /
 In review / Needs human / Blocked / Time gated / Failed. An item whose `Gated until` is still ahead
 stays Time gated; the result is still in the run summary and the repo finish hook.
+
+## Let the queue choose
+
+```sh
+gh variable set AIQ_AUTO_AGENTS -R <this-repo> --body "claude,grok"
+gh workflow run agent.yml -R <this-repo> -f repo=owner/name -f issue=123 -f agent=auto
+```
+
+`auto` considers those agents, in that order, and only if one of their runners is online. It prefers
+an agent with an idle runner, and counts jobs already queued so a burst of dispatches spreads out.
+When several have room, the one furthest under its usage budget wins, if the runner governor's pace
+is known; otherwise the first in the list. When all are busy, the shortest queue wins. The run
+summary says which agent was chosen and why, in one line.
+
+An empty `agent` still means Claude. Set `AIQ_AUTO_DEFAULT` to `true` to make empty mean `auto`.
+A named `agent`, `model` or `runner_labels` is never overridden. A fix round the watcher starts
+already names its agent. A manual `auto` dispatch that names a PR stays with that author when the
+origin marker is from `AIQ_BOT_LOGIN` or from the token's own login.
+
+`AIQ_REPO_MAX_ACTIVE` (a number, empty = off) is how many queued or running jobs one repo may have
+on one agent. Over it, auto picks another agent; over it on every agent, the job queues anyway.
+
+The choose job runs on the watcher runner (`AIQ_CONTROL_LABELS`) and reads this repo's runners and
+`agent.yml` runs. It uses `AIQ_BOARD_TOKEN` when set, otherwise that host's `gh` login. A classic
+token with `repo` can do both. A fine-grained token also needs **Administration: Read** (runners)
+and **Actions: Read** (the queue) on this repo. The workflow's own `GITHUB_TOKEN` cannot list
+runners. If the runner list can't be read, the job runs on Claude and the summary says so.
+
+An existing control repo needs this `agent.yml` (update with `bin/new-control-repo.sh`) before
+`auto` does anything. Until `AIQ_AUTO_AGENTS` is set, `auto` runs on Claude.
+Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/architecture.md#agent-auto).
 
 ## Settings
 
@@ -29,6 +61,9 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 | `AIQ_ALLOWED_REPOS` | Comma list of repos jobs may target. Empty = any repo the runner host can reach. |
 | `AIQ_RUNNER_LABELS` | JSON list of runner labels, default `["claude-agent"]`. A dispatch can override it for one job with the `runner_labels` input, e.g. `-f runner_labels='["claude-agent","big-host"]'` to keep a heavy job on runners that also carry `big-host` |
 | `AIQ_GROK_RUNNER_LABELS` | The same for Grok jobs, default `["grok-agent"]`. Any other agent's jobs run on `["<agent>-agent"]` |
+| `AIQ_AUTO_AGENTS` | Agents `agent: auto` may choose, comma list, first preferred, e.g. `claude,grok`. Only ones with a runner online. Empty = auto runs on Claude |
+| `AIQ_AUTO_DEFAULT` | `true` makes an empty `agent` mean auto. Unset or anything else: empty still means Claude |
+| `AIQ_REPO_MAX_ACTIVE` | How many queued or running `agent.yml` jobs one repo may have on one agent before auto chooses another. Empty = no limit. Over the limit on every agent, the job queues anyway |
 | `AIQ_PROJECT_OWNER`, `AIQ_PROJECT_NUMBER` | Projects board to update (empty = none) |
 | `AIQ_PROJECTS` | Per-repo boards, JSON `{"owner/repo": N}`; repos not listed use `AIQ_PROJECT_NUMBER` |
 | `AIQ_PROJECT_FIELD` | Single-select field the run moves (default `Agent`) |
@@ -54,7 +89,7 @@ stays Time gated; the result is still in the run summary and the repo finish hoo
 |---|---|
 | `AIQ_APP_ID`, `AIQ_APP_PRIVATE_KEY` | Optional GitHub App. The agent gets a 1-hour token for the target repo and pushes as the App. Without it, the agent uses the runner host's `gh` / git login. |
 | `AIQ_OWNER_APP_ID`, `AIQ_OWNER_APP_PRIVATE_KEY` | Optional second GitHub App, for repos under the login in variable `AIQ_OWNER_APP_OWNER` (an org's App can't be installed on another owner's repos). Both are required once that variable is set. |
-| `AIQ_BOARD_TOKEN` | Optional classic PAT for the Projects board (an App token can't reach a user-owned project): `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues. Only the board steps and the `watch` job (PR watcher and board sweep, AI-Queue code only) get it; with `repo` the watcher needs no host login. Without it, they use the runner host's `gh` login. |
+| `AIQ_BOARD_TOKEN` | Optional classic PAT for the Projects board (an App token can't reach a user-owned project): `project`, plus `repo`, `read:org` and `read:discussion` when the board holds private-repo issues. Only the board steps, the `watch` job (PR watcher and board sweep, AI-Queue code only) and the `agent: auto` choose job get it; with `repo` the watcher needs no host login, and the choose job can list this repo's runners and `agent.yml` runs. A fine-grained token needs Administration: Read and Actions: Read on this repo for that list (a classic token's `repo` scope already includes both). Without the secret, those steps use the runner host's `gh` login. |
 
 With all three secrets set, no step in `agent.yml` or `watch.yml` needs a `gh` login on the runner
 host, and neither does the runner governor (it makes no GitHub call; `watch.yml` applies its
