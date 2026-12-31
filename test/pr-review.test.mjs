@@ -148,6 +148,8 @@ test("watch-prs starts a review with the commit and round, and a fix with the ex
   assert.deepEqual(["repo", "pr", "sha", "round", "model"].map((k) => field(d, k)), ["o/r", "5", B, "2", "m1"]);
   assert.match(field(d, "prompt"), /Review only[\s\S]*https:\/\/c\/1/);
   assert.match(w.comments[0], new RegExp(`<!-- aiq:review sha=${B} round=2 -->`));
+  const posted = w.calls.find((c) => c[1] === "comment");
+  assert.equal(posted[posted.indexOf("-R") + 1], "o/r");
   assert.ok(!w.calls.find((c) => c[1] === "list").includes("--label"), "PRs people open are reviewed too");
 
   w = watch([pr({ comments: [reviewed(A, 1, "CHANGES")] })]);

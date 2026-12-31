@@ -300,7 +300,9 @@ Without the App secrets, agent jobs push and clone with the host login (`host` m
 ## CI wake: agents find out when their PR fails
 
 A run that ends with a PR link labels that PR `ai-queue` and posts an origin marker comment (which
-issue it came from, which model). The control repo's `watch.yml` runs every 10 minutes on a light
+issue it came from, which model). Those `gh pr` calls name the repo with `-R`. If marking the PR
+fails, the run summary says so and the log has a warning; the step stays green, and nothing watches
+that PR until a later run marks it. The control repo's `watch.yml` runs every 10 minutes on a light
 `aiq-control` runner and checks every open `ai-queue` PR in `AIQ_ALLOWED_REPOS`:
 
 - CI finished and failed on the head commit, or the branch conflicts with its base → it dispatches
