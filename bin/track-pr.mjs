@@ -47,7 +47,9 @@ try {
   const login = process.env.AIQ_LOGIN || gh(["api", "user", "-q", ".login"], { allowFail: true }).stdout.trim();
   if (!login) throw new Error("can't tell which login posts markers (set AIQ_LOGIN with an App token)");
 
-  const view = JSON.parse(gh(["pr", "view", pr.url, "--json", "state,labels,comments"]).stdout);
+  // -R on every `gh pr` call: a wrapper that mints a repo-scoped App token does not read the
+  // repo out of a PR URL, and exits "pass --repo" instead of marking the PR.
+  const view = JSON.parse(gh(["pr", "view", pr.url, "-R", repo, "--json", "state,labels,comments"]).stdout);
   if (view.state !== "OPEN") {
     console.log(`track-pr: ${pr.url} is ${view.state.toLowerCase()}; not tracking`);
     process.exit(0);
@@ -63,10 +65,17 @@ try {
     const safeModel = MODEL_RE.test(model) ? model : "";
     const safeAgent = NAME_RE.test(agent) ? ` agent=${agent}` : "";
     const body = `Opened by an AI-Queue agent. If CI fails, a fix round starts automatically (remove the \`${label}\` label to stop that).\n\n<!-- aiq:origin issue=${safeIssue || "none"}${safeAgent} model=${safeModel || "default"} -->`;
-    gh(["pr", "comment", pr.url, "--body", body]);
+    gh(["pr", "comment", pr.url, "-R", repo, "--body", body]);
     console.log(`track-pr: origin marker posted on ${pr.url}`);
   }
 } catch (e) {
-  console.log(`::warning title=PR tracking failed::${String(e.message).replace(/\r?\n/g, " ")}`);
+  const msg = String(e.message).replace(/\r?\n/g, " ");
+  // The step is continue-on-error, so a warning in the log is easy to miss and the PR is never watched.
+  // The summary is Markdown. An indented code block keeps a wrapper error such as `<owner>/<name>`,
+  // which GitHub would otherwise drop as an HTML tag.
+  console.log(`::warning title=PR tracking failed::${msg}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `PR tracking failed:\n\n    ${msg}\n`); } catch {}
+  }
   process.exit(0);
 }

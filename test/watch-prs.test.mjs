@@ -43,6 +43,7 @@ test("dispatches a fix round with the origin issue and model, then posts the rou
   assert.ok(run.includes("repo=o/r") && run.includes("ref=b5") && run.includes("pr=5") && run.includes("issue=42") && run.includes("model=opus"));
   assert.match(run.find((x) => x.startsWith("prompt=")), /Fix round 1 for PR #5/);
   const c = calls.find((x) => x[0] === "pr" && x[1] === "comment");
+  assert.equal(c[c.indexOf("-R") + 1], "o/r");
   assert.match(c[c.indexOf("--body") + 1], /<!-- aiq:fix sha=sha5xxxxxxxx round=1 kind=ci -->/);
   assert.match(fs.readFileSync(path.join(g.dir, "sum.md"), "utf8"), /o\/r#5 \| fix/);
 });
@@ -63,6 +64,7 @@ test("past max rounds it comments once and stops", () => {
   const calls = g.calls();
   assert.ok(!calls.some((c) => c[0] === "workflow"));
   const c = calls.find((x) => x[1] === "comment");
+  assert.equal(c[c.indexOf("-R") + 1], "o/r");
   assert.match(c[c.indexOf("--body") + 1], /aiq:gave-up/);
 });
 

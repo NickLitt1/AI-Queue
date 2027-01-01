@@ -124,6 +124,8 @@ const dispatchJob = (id, args) => dispatchRetrying({
 const allComments = (repo, n) => gh(["api", `repos/${repo}/issues/${n}/comments?per_page=100`, "--paginate", "--jq",
   ".[] | {login: .user.login, body, createdAt: .created_at, url: .html_url}"])
   .split("\n").filter(Boolean).map((l) => JSON.parse(l)).map(({ login: by, ...c }) => ({ ...c, author: { login: by } }));
+// -R: a wrapper that mints a repo-scoped App token does not read the repo out of a PR URL.
+const commentOn = (repo, url, body) => gh(["pr", "comment", url, "-R", repo, "--body", body]);
 
 const has = (all, repo) => all.some((r) => r.toLowerCase() === repo.toLowerCase());
 for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
@@ -176,8 +178,8 @@ for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
       // The review loop's marker goes first: a job that then fails to start is tried again, while one
       // started without its marker would be started on every tick.
       if (d.action === "review") {
-        gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: started review round ${d.round} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`]);
+        commentOn(repo, pr.url,
+          `AI-Queue: started review round ${d.round} on \`${pr.headRefOid.slice(0, 8)}\` (label \`${OFF}\` stops this).\n\n<!-- aiq:review sha=${pr.headRefOid} round=${d.round} -->`);
         const id = reviewJobId(pr.number, pr.headRefOid);
         dispatchJob(id, [
           "workflow", "run", reviewWorkflow, "-R", control,
@@ -202,12 +204,12 @@ for (const repo of [...repos, ...reviewRepos.filter((r) => !has(repos, r))]) {
           : d.kind === "review" ? `review round ${d.round} has findings` : "the branch has merge conflicts";
         // No marker yet, so when this fails the next tick tries again.
         if (d.kind !== "review") gh(args);
-        gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: ${what}. Started ${d.kind === "review" ? "a fix round for them" : `fix round ${d.round} of ${maxRounds}`}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`]);
+        commentOn(repo, pr.url,
+          `AI-Queue: ${what}. Started ${d.kind === "review" ? "a fix round for them" : `fix round ${d.round} of ${maxRounds}`}.\n\n<!-- aiq:fix sha=${pr.headRefOid} round=${d.round} kind=${d.kind} -->`);
         if (d.kind === "review") dispatchJob(id, args);
       } else if (d.action === "give-up") {
-        gh(["pr", "comment", pr.url, "--body",
-          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds. To start over, comment \`${RESTART}\` as a login the watcher trusts.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`]);
+        commentOn(repo, pr.url,
+          `AI-Queue: ${d.reason}. Leaving this PR for a human; no more automatic rounds. To start over, comment \`${RESTART}\` as a login the watcher trusts.\n\n<!-- aiq:gave-up sha=${pr.headRefOid} -->`);
         const board = boardFor(repo);
         if (pOwner && board && origin.issue) {
           spawnSync("node", [path.join(here, "board.mjs"), "--owner", pOwner, "--project", board,
