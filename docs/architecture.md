@@ -34,7 +34,7 @@ commits and PR land in the public repo, as with any contributor.
 ## How a job runs
 
 1. `gh workflow run agent.yml -R <control> -f repo=owner/name -f issue=N` (later: a dispatcher picks
-   `Ready` items from the board).
+   `Ready` items from the board). `-f agent=auto` picks the agent first ([agent: auto](#agent-auto)).
 2. The caller passes its settings to `agent-job.yml@<ref>`, which runs on a runner with the
    configured labels (default `claude-agent`).
 3. **Target checkout and identity**, decided per run:
@@ -151,6 +151,57 @@ model name without an agent is an error.
 
 In a control repo, an agent's jobs go to runners labelled `<agent>-agent` (`AIQ_RUNNER_LABELS` and
 `AIQ_GROK_RUNNER_LABELS` override that for Claude and Grok), so they only reach hosts set up for it.
+
+### agent: auto
+
+`-f agent=auto` runs a short job on the control runner (`AIQ_CONTROL_LABELS`, default `aiq-control`)
+that picks the agent. The agent job then runs on that agent's runners. The run summary has one line
+saying which was chosen and why.
+
+It only considers `AIQ_AUTO_AGENTS`, in that order, and only an agent with a runner online. One with
+an idle runner comes first. Jobs already queued for an agent count against its idle runners, so a
+burst of dispatches spreads out instead of all landing on the same one. GitHub creates a job that
+`needs` another only after that dependency finishes, so a run can be chosen and still have no agent
+job while Board: Ready waits. Each pick is written to `reservations.json` on the control host (next
+to the governor state, `~/.local/state/ai-queue/`) and counted until that run's agent job exists.
+Choosing runs one at a time, and up to 100 choose jobs can wait their turn. A named agent's choose
+job is skipped. GitHub leaves the name of a skipped job as the expression text, so the run name
+carries the agent and the queue reads that until the agent job exists. That job is the called one
+named `agent / …`, not `agent / Board: Ready`. A dispatch pinned to other labels is not still
+queued once that job exists, and it does not count toward `AIQ_REPO_MAX_ACTIVE`. An empty agent
+with a `grok-…` model counts as Grok, because that job uses the Grok runners. Review runs
+(`review.yml`) count toward the same queues. When several still have
+room, the one with the most usage budget left wins, if the governor's pace is known: its `gap` is
+how far past the week's target (positive means over), so the agent furthest under it wins. An agent
+with no pace number loses to one that has one. With no numbers, the first in the list wins. When
+every candidate is busy, the shortest queue wins.
+
+`AIQ_REPO_MAX_ACTIVE` (empty = off) is how many queued or running `agent.yml` and `review.yml` jobs one repo may have
+on one agent. Over the limit, auto chooses another agent. Over it on every candidate, the job queues
+as usual and does not fail.
+
+A named `agent` skips the choice; that job does not change. A `model` skips it too, and `agent: auto`
+with a model is the same as an empty agent with that model: the model picks the agent, and the
+runners follow it (`grok-…` goes to the Grok runners). `agent: auto` together with `runner_labels`
+is refused, because that would run Claude's CLI on whatever host those labels name. An empty
+`agent` still means Claude, unless `AIQ_AUTO_DEFAULT` is exactly `true`. A fix round the watcher
+starts keeps the agent and model on the PR's origin marker, because the watcher names them. A
+choice that also names a PR stays with the agent that opened it, when that marker is from a trusted
+login (`AIQ_BOT_LOGIN`, or the login of the token the choose job uses). If the read fails, the job
+warns and chooses an agent anyway; it is not failed. If the runner list can't be
+read, the job runs on Claude and the summary says why. The job is not failed or dropped for it.
+
+The choose job reads this control repo's runners and its `agent.yml` and `review.yml` runs. It uses `AIQ_BOARD_TOKEN`
+when that secret is set, otherwise the control runner host's `gh` login. A classic token with
+`repo` can list runners, read the queue, and read pull requests on the target repos (that last one
+is what keeps a manual `auto` dispatch that names a PR on the agent that opened it). A fine-grained
+token needs Administration: Read (list runners) and Actions: Read (the queue) on the control repo,
+and Pull requests: Read on each target repo. On a hardened runner there is no `gh` login and the
+wrapper cannot mint a token for these calls, so `AIQ_BOARD_TOKEN` is required; without it every
+`auto` job runs on Claude ([runner-setup.md](runner-setup.md#agent-auto-on-a-hardened-host)).
+The Actions `GITHUB_TOKEN` cannot list runners. The reservation file lives on the control host, so
+every `aiq-control` runner has to share that home. A pick made on another host is read back from
+that choose job's log once the job has finished.
 
 Agent files come from the control repo, never the target repo: an agent file is a command the runner
 host executes, and agents can write to the target repo.

@@ -57,6 +57,7 @@ comes later: [another repo, updates, reviews and auto-merge](docs/setup-with-ai.
 | `bin/keep-unpushed.sh`, `bin/scan-commits.mjs`, `bin/keep-transcript.sh` | After it: save commits that weren't pushed; keep the transcript on the runner when its upload fails |
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
 | `agents/*.json`, `lib/agents.mjs`, `bin/agent-spec.mjs` | Agent files: how to run each agent's CLI ([docs/agents.md](docs/agents.md)) |
+| `lib/choose-agent.mjs`, `bin/choose-agent.mjs` | `agent: auto`: choose an agent with a free runner, from `AIQ_AUTO_AGENTS` |
 | `bin/agent-test.mjs`, `.github/workflows/agent-test.yml` | Checks an agent on its runner before it gets work |
 | `bin/run-agent.sh`, `bin/plain-tool-shell.sh` | Builds the prompt and runs the job's agent from its agent file; keeps color codes out of its tool output |
 | `bin/format-stream.mjs`, `lib/stream-format.mjs`, `lib/failure.mjs` | The agent's output (event stream or plain text) and stderr → readable, redacted log + transcript + result |

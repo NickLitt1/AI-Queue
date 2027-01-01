@@ -36,6 +36,7 @@ line, which sets the board column.
 3. Test it on that runner: `gh workflow run agent-test.yml -R <control-repo> -f agent=<name>`.
    On the host itself: `node bin/agent-test.mjs <name> --agents-dir <control repo>/agents`.
 4. Run a job: `gh workflow run agent.yml -R <control-repo> -f repo=owner/name -f issue=1 -f agent=<name>`.
+   Add `<name>` to the control repo's `AIQ_AUTO_AGENTS` to let `agent: auto` choose it.
 
 A job for an agent no runner is labelled for waits in the queue until GitHub drops it, so do step 2 first.
 
@@ -77,5 +78,6 @@ Run it again after a CLI update.
   `lib/stream-format.mjs` before you use it.
 - **With `text`**, the log shows what the CLI prints, and the summary has no turns, cost or session id.
   `RESULT:` must be in the last 20 non-empty lines. stderr is shown too and kept as `stderr.log`.
-- **Pace** doesn't know about a new agent: AI-Queue runs it only when a dispatch names it.
+- **Pace** doesn't know about a new agent until the governor's pace command reports it. `agent: auto` still runs an agent listed in `AIQ_AUTO_AGENTS`; with no pace number it treats that agent's budget as unknown and uses the list order.
+- **`auto` is reserved.** It means the queue chooses the agent. A file `agents/auto.json` is rejected.
 - `bin/cleanup.sh` prunes old Claude and Grok sessions only.
