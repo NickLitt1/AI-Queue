@@ -78,6 +78,7 @@ Options:
 | `--token-file FILE` or `-` | the registration token from a file or stdin. Without it, the invoking admin's `gh` login is used if there is one. Not needed once the runner is registered |
 | `--app-key`, `--oauth-token-file` | copied in with mode 0600; their values are never printed. Leave them off on a rerun to keep what is installed |
 | `--secrets-env FILE` | more job secrets as `KEY=value` lines (e.g. `XAI_API_KEY` for Grok Build). Copied into the secrets env file |
+| `--auth broker` | instead of `--auth app`: no App key on this host; leave off `--app-id` and `--app-key`. Jobs get tokens from the broker on your control host ([token-broker.md](token-broker.md)). Rerunning an `app` install with it deletes the key |
 | `--serve` | the repos jobs work on: jobs get App tokens for these only (`AIQ_ALLOWED_REPOS`), and `--check` tests `git ls-remote` on each. Default: `--repo` |
 | `--admin-user` | your login (default: the user running sudo). `--check` proves jobs can't read its home |
 | `--sudoers` | lets `--admin-user` run `sudo systemctl start` / `stop` on this runner's unit without a password, for pause windows. Nothing else |

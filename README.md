@@ -66,6 +66,7 @@ comes later: [another repo, updates, reviews and auto-merge](docs/setup-with-ai.
 | `bin/board.mjs` | Sets a single-select field on a Projects board (and, for Time gated runs, the `Gated until` date). The job's final step leaves a future gate in Time gated |
 | `prompts/preamble.md` | Rules every unattended run gets |
 | `runner/install-runner.sh` | Registers a label-only runner. Quick start: a systemd user service. Hardened (`--user <name> --auth app`, `--check`): see [docs/runner-setup.md](docs/runner-setup.md) |
+| `bin/token-broker.mjs`, `lib/token-broker.mjs`, `bin/broker-grant.mjs`, `bin/broker-token.mjs` | Optional token broker: the App keys stay on a control host, agent jobs get 1-hour tokens for their own repo ([docs/token-broker.md](docs/token-broker.md)) |
 | `runner/install-runner-hardened.sh`, `runner/git-credential-app.mjs`, `runner/gh-wrapper.sh` | Hardened mode: installer and `--check`, GitHub App git credential helper, `gh` wrapper |
 | `.github/workflows/runner-from-scratch.yml` (staged at `runner/ci/` until a maintainer moves it), `test/stub-github.mjs` | CI: the hardened install from scratch on a clean VM, against a stub GitHub |
 

@@ -57,6 +57,9 @@ jobs:
       model: ${{ inputs.model }}
       allowed_repos: ${{ vars.AIQ_ALLOWED_REPOS }}
       owner_app_owner: ${{ vars.AIQ_OWNER_APP_OWNER }}
+      # Used only with a token broker; a review moves no board item.
+      broker_url: ${{ vars.AIQ_BROKER_URL }}
+      ready_labels: ${{ vars.AIQ_CONTROL_LABELS || '["aiq-control"]' }}
       timeout_minutes: 50
       runner_labels: >-
         ${{ vars.AIQ_REVIEW_RUNNER_LABELS

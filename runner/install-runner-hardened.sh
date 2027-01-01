@@ -12,6 +12,9 @@
 #   runner/install-runner.sh --user <u> --auth app --name <n> --print-env   the job env file, no changes
 #
 # Rerunnable: a rerun with the same arguments changes nothing and says "0 changes".
+#   --auth broker  instead of --auth app: no App key on this host. Jobs get their tokens from the token
+#                  broker on the control host (docs/token-broker.md). On a rerun it removes the key an
+#                  earlier --auth app install left.
 #   --app-key, --oauth-token-file, --secrets-env  files copied in (mode 0600); their values are never
 #                  printed. Leave them off on a rerun to keep what is installed.
 #   --token-file   the runner registration token, from a file or `-` for stdin. Without it, the
@@ -59,7 +62,7 @@ while [[ $# -gt 0 ]]; do
     --no-register) REGISTER=0; shift ;;
     --check) MODE=check; shift ;;
     --print-env) MODE=print-env; shift ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "install-runner: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -77,6 +80,7 @@ check_one() {
   local conf="$1" fails=0
   # shellcheck disable=SC1090  # written by this script, root-owned
   source "$conf"
+  local auth="${C_AUTH:-app}"
   local unit="aiq-runner-$C_NAME.service" envf="$CONF_DIR/runner-$C_NAME.env" sec="$CONF_DIR/runner-$C_NAME.secrets.env"
   echo "install-runner --check: $C_NAME (user $C_USER)"
   ok() { echo "  ok    $*"; }
@@ -96,11 +100,17 @@ check_one() {
     sudo -n -l -U "$C_USER" 2>&1 | grep -qi "not allowed" && ok "sudoers grants $C_USER nothing" || bad "sudoers grants $C_USER something"
   fi
   [[ "$(stat -c '%a %U' "$C_HOME")" == "700 $C_USER" ]] && ok "home is 0700 $C_USER" || bad "home $C_HOME is not 0700 $C_USER"
-  [[ "$(stat -c '%a %U' "$C_HOME/app/private-key.pem" 2>/dev/null)" == "600 $C_USER" ]] && ok "App key is 0600" || bad "App key missing or not 0600 $C_USER"
+  if [[ "$auth" == broker ]]; then
+    [[ ! -e "$C_HOME/app/private-key.pem" ]] && ok "no App key on this host" || bad "an App key is on this host ($C_HOME/app)"
+  else
+    [[ "$(stat -c '%a %U' "$C_HOME/app/private-key.pem" 2>/dev/null)" == "600 $C_USER" ]] && ok "App key is 0600" || bad "App key missing or not 0600 $C_USER"
+  fi
   if [[ -e "$sec" ]]; then
     [[ "$(stat -c '%a %U' "$sec")" == "600 root" ]] && ok "secrets env is 0600 root" || bad "secrets env is not 0600 root"
   fi
-  if grep -q '^AIQ_APP_DIR=/' "$envf" 2>/dev/null; then ok "job env sets AIQ_APP_DIR"; else bad "job env lacks AIQ_APP_DIR (checkout's temp HOME breaks the helper)"; fi
+  if [[ "$auth" == broker ]]; then
+    grep -q '^AIQ_APP_DIR=' "$envf" 2>/dev/null && bad "job env sets AIQ_APP_DIR" || ok "job env names no App key"
+  elif grep -q '^AIQ_APP_DIR=/' "$envf" 2>/dev/null; then ok "job env sets AIQ_APP_DIR"; else bad "job env lacks AIQ_APP_DIR (checkout's temp HOME breaks the helper)"; fi
   if grep -q '^AIQ_ALLOWED_REPOS=[A-Za-z0-9]' "$envf" 2>/dev/null; then ok "job env sets AIQ_ALLOWED_REPOS ($(sed -n 's/^AIQ_ALLOWED_REPOS=//p' "$envf"))"
   else bad "job env lacks AIQ_ALLOWED_REPOS (the helper mints no tokens without it)"; fi
   if grep -Eq '^AIQ_(ALLOW_WORKFLOWS_PERMISSION|ALLOW_INSTALLATION_WIDE)=1' "$envf" "$sec" 2>/dev/null; then
@@ -140,6 +150,11 @@ fi
 for c in node ${C_AGENT_CLIS//,/ }; do
   p="\$(command -v "\$c" 2>/dev/null)" && ok "\$c resolves on the job PATH (\$p)" || bad "\$c is not on the job PATH"
 done
+if [[ $(printf %q "$auth") == broker ]]; then
+  if out="\$("\$AIQ_CREDENTIAL_HELPER" token $(printf %q "${C_SERVE%%,*}") 2>&1 >/dev/null)"; then bad "the helper gave a token without a job's ticket"
+  else ok "the helper gives no token without a job's ticket"; fi
+  exit \$fails
+fi
 if out="\$("\$AIQ_CREDENTIAL_HELPER" token aiq-check/not-on-the-allowlist 2>&1 >/dev/null)"; then
   bad "the helper minted a token for a repo not on AIQ_ALLOWED_REPOS"
 elif [[ "\$out" == *"not in AIQ_ALLOWED_REPOS"* ]]; then ok "the helper refuses a repo not on AIQ_ALLOWED_REPOS"
@@ -197,7 +212,7 @@ fi
 # ---------------------------------------------------------------------------------------------
 # Install / print-env
 # ---------------------------------------------------------------------------------------------
-[[ "$AUTH" == app ]] || die "--user needs --auth app (the only hardened auth mode)"
+[[ "$AUTH" == app || "$AUTH" == broker ]] || die "--user needs --auth app or --auth broker"
 [[ "$RUSER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "--user: a system user name (lowercase letters, digits, _ -)"
 [[ "$NAME" =~ $NAME_RE ]] || die "--name required (letters, digits, . _ -)"
 [[ "$LABELS" =~ ^[A-Za-z0-9_.,-]+$ ]] || die "bad --labels"
@@ -234,8 +249,12 @@ job_env() {
 # AI-Queue hardened runner $NAME: job environment (runner/install-runner.sh). Not secret.
 PATH=$JOB_PATH
 AIQ_CACHE_DIR=$CACHE
-# The credential helper reads the App config from here, never from \$HOME (checkout uses a temp HOME).
-AIQ_APP_DIR=$APPDIR
+$(if [[ "$AUTH" == app ]]; then
+  echo "# The credential helper reads the App config from here, never from \$HOME (checkout uses a temp HOME)."
+  echo "AIQ_APP_DIR=$APPDIR"
+else
+  echo "# No App key here: a job brings AIQ_BROKER_URL and AIQ_BROKER_TICKET (docs/token-broker.md)."
+fi)
 AIQ_GIT_HOST=$GIT_HOST
 AIQ_GITHUB_API=$API_BASE
 AIQ_CREDENTIAL_HELPER=$HELPER
@@ -262,7 +281,7 @@ if [[ "$MODE" == print-env ]]; then job_env; exit 0; fi
 
 [[ $EUID == 0 ]] || die "run with sudo: this mode creates a system user and a system unit"
 [[ "$REPO" =~ $REPO_RE ]] || die "--repo OWNER/REPO required (your private control repo)"
-[[ "$APP_ID" =~ ^[0-9]+$ ]] || die "--app-id required (the GitHub App's numeric id)"
+[[ "$AUTH" == broker || "$APP_ID" =~ ^[0-9]+$ ]] || die "--app-id required (the GitHub App's numeric id)"
 [[ -z "$INSTALLATION_ID" || "$INSTALLATION_ID" =~ ^[0-9]+$ ]] || die "bad --installation-id"
 [[ -z "$ADMIN" || "$ADMIN" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || die "bad --admin-user"
 [[ -z "$ADMIN" ]] || getent passwd "$ADMIN" >/dev/null || die "--admin-user $ADMIN does not exist"
@@ -271,7 +290,8 @@ if [[ "$MODE" == print-env ]]; then job_env; exit 0; fi
 for f in "$APP_KEY" "$OAUTH_FILE" "$SECRETS_FILE"; do
   [[ -z "$f" || -f "$f" ]] || die "no such file: $f"
 done
-[[ -n "$APP_KEY" || -f "$APPDIR/private-key.pem" ]] || die "--app-key required on the first install"
+[[ "$AUTH" == app || -z "$APP_KEY" ]] || die "--auth broker takes no --app-key: the key stays on the control host"
+[[ "$AUTH" == broker || -n "$APP_KEY" || -f "$APPDIR/private-key.pem" ]] || die "--app-key required on the first install"
 NODE="$(PATH="$JOB_PATH" command -v node)" || die "node is not on the job PATH; add its directory to --path-prepend"
 command -v systemctl >/dev/null || die "systemd is required"
 
@@ -334,10 +354,14 @@ ensure_dir "$WORK" 0750 "$RUSER"
 ensure_dir "$CACHE" 0750 "$RUSER"
 
 # 2. The App config the helper reads (AIQ_APP_DIR). The key is copied, never printed.
+if [[ "$AUTH" == broker ]]; then
+  if [[ -e "$APPDIR/private-key.pem" ]]; then rm -f "$APPDIR/private-key.pem"; changed "App private key removed"; fi
+else
 ensure_dir "$APPDIR" 0700 "$RUSER"
 put_text "$APPDIR/app-id" 0600 "$RUSER" < <(printf '%s\n' "$APP_ID") || true
 [[ -z "$APP_KEY" ]] || put_file "$APP_KEY" "$APPDIR/private-key.pem" 0600 "$RUSER" "App private key"
 if [[ -n "$INSTALLATION_ID" ]]; then put_text "$APPDIR/installation-id" 0600 "$RUSER" < <(printf '%s\n' "$INSTALLATION_ID") || true; fi
+fi
 
 # 3. Shared code: the credential helper and the gh wrapper (root-owned, read-only to jobs).
 for d in "$PREFIX" "$PREFIX/bin" "$PREFIX/libexec" "$PREFIX/job-bin"; do ensure_dir "$d" 0755 root; done
@@ -370,6 +394,7 @@ if [[ -n "$OAUTH_FILE" || -n "$SECRETS_FILE" ]]; then
 fi
 put_text "$CONFF" 0644 root < <(
   printf 'C_NAME=%q\nC_USER=%q\nC_HOME=%q\nC_DIR=%q\nC_PREFIX=%q\n' "$NAME" "$RUSER" "$RHOME" "$DIR" "$PREFIX"
+  printf 'C_AUTH=%q\n' "$AUTH"
   printf 'C_ADMIN=%q\nC_SERVE=%q\nC_GIT_BASE=%q\nC_AGENT_CLIS=%q\nC_REPO=%q\n' "$ADMIN" "$SERVE" "$GIT_BASE" "$AGENT_CLIS" "$REPO"
 ) || true
 
