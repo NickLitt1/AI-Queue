@@ -32,7 +32,8 @@ name: agent
 # be counted from the choose job's name. `auto` means the choose job will pick. An empty agent with
 # a `grok-…` model counts as Grok, because that job uses the Grok runners. A named agent wins over
 # the model, same as `runner_labels` below.
-run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}${{ format(' [agent={0}]', (inputs.agent == 'grok' || (inputs.agent == 'auto' || inputs.agent == '') && startsWith(inputs.model, 'grok')) && 'grok' || (inputs.agent != '' && inputs.agent != 'auto' && inputs.agent) || ((inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) && inputs.model == '' && inputs.runner_labels == '') && 'auto' || 'claude') }}"
+# The job id stays last: bots that start jobs find their run by a title that ends in it.
+run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ format(' [agent={0}]', (inputs.agent == 'grok' || (inputs.agent == 'auto' || inputs.agent == '') && startsWith(inputs.model, 'grok')) && 'grok' || (inputs.agent != '' && inputs.agent != 'auto' && inputs.agent) || ((inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) && inputs.model == '' && inputs.runner_labels == '') && 'auto' || 'claude') }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}"
 
 on:
   workflow_dispatch:
