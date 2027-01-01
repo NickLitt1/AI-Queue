@@ -188,6 +188,57 @@ test("a finished choose and a queued Ready job count once the pick is reserved, 
   assert.equal(choiceFromLog("\uFEFF2026-12-31T22:35:55.1427048Z choose-agent: claude: idle runner"), "claude");
 });
 
+test("a running job pinned to other labels is not a queued hold for its agent", () => {
+  const labels = { claude: ["claude-agent"], grok: ["grok-agent"] };
+  // The jobs API names a called workflow's job `<caller> / <job>`. This one is running on
+  // big-host, so its labels are not claude-agent. It is not waiting for a Claude runner.
+  const running = [{
+    id: 12,
+    title: "agent o/widgets #4 [agent=claude]",
+    jobs: [
+      { name: "agent / Board: Ready", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+      { name: "agent / agent #4", status: "in_progress", labels: ["big-host"] },
+    ],
+  }];
+  assert.deepEqual(countAgentJobs(running, labels, "o/widgets"), {
+    queued: { claude: 0, grok: 0 }, repoActive: { claude: 0, grok: 0 },
+  });
+  // Queued on those labels is the same: the agent job exists, so it is not a hold on Claude.
+  running[0].jobs[1].status = "queued";
+  assert.deepEqual(countAgentJobs(running, labels, "o/widgets"), {
+    queued: { claude: 0, grok: 0 }, repoActive: { claude: 0, grok: 0 },
+  });
+  running[0].jobs[1].status = "in_progress";
+  // A reservation from before the job appeared is not a second hold, and it is dropped.
+  assert.deepEqual(countAgentJobs(running, labels, "o/widgets", "", [{ runId: 12, agent: "claude", repo: "o/widgets" }]), {
+    queued: { claude: 0, grok: 0 }, repoActive: { claude: 0, grok: 0 },
+  });
+  const saved = { 12: { agent: "claude", repo: "o/widgets", at: "2026-12-31T00:00:00Z" } };
+  assert.deepEqual(reconcileReservations(saved, running, labels, { now: Date.parse("2026-12-31T01:00:00Z") }), {});
+  // Board: Ready is not the agent job. The title still holds a slot until that job exists.
+  const waiting = [{
+    id: 13,
+    title: "agent o/widgets #5 [agent=claude]",
+    jobs: [{ name: "agent / Board: Ready", status: "queued", labels: ["aiq-control"] }],
+  }];
+  assert.deepEqual(countAgentJobs(waiting, labels, "o/widgets"), {
+    queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+  // The same job on the agent's own labels still counts once, from its status, not twice.
+  const onClaude = [{
+    id: 15,
+    title: "agent o/widgets #7 [agent=claude]",
+    jobs: [{ name: "agent / agent #7", status: "in_progress", labels: ["claude-agent"] }],
+  }];
+  assert.deepEqual(countAgentJobs(onClaude, labels, "o/widgets"), {
+    queued: { claude: 0, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+  onClaude[0].jobs[0].status = "queued";
+  assert.deepEqual(countAgentJobs(onClaude, labels, "o/widgets"), {
+    queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+});
+
 test("a named agent waiting on Ready is counted from the run title", () => {
   const labels = { claude: ["claude-agent"], grok: ["grok-agent"] };
   // GitHub lists a job skipped by `if` under the unevaluated expression, which names no agent.
@@ -509,6 +560,24 @@ test("an older gh that rejects --allow-escape-sequences still reads the choose j
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(r.fields.agent, "grok");
   assert.ok(r.calls.some((c) => c.includes("jobs/501/logs") && !c.includes("--allow-escape-sequences")));
+});
+
+test("a running job pinned to other labels leaves an idle agent free to pick", () => {
+  const r = runChoose({
+    runners: [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+    runs: [{
+      id: 12,
+      status: "in_progress",
+      title: "agent o/widgets #4 [agent=claude]",
+      jobs: [
+        { name: "agent / Board: Ready", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+        { name: "agent / agent #4", status: "in_progress", labels: ["big-host"] },
+      ],
+    }],
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.fields.agent, "claude");
+  assert.match(r.summary, /idle runner/);
 });
 
 test("a named agent still waiting on Ready counts, so the next auto dispatch leaves it", () => {

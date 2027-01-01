@@ -166,8 +166,11 @@ job while Board: Ready waits. Each pick is written to `reservations.json` on the
 to the governor state, `~/.local/state/ai-queue/`) and counted until that run's agent job exists.
 Choosing runs one at a time, and up to 100 choose jobs can wait their turn. A named agent's choose
 job is skipped. GitHub leaves the name of a skipped job as the expression text, so the run name
-carries the agent and the queue reads that. An empty agent with a `grok-…` model counts as Grok,
-because that job uses the Grok runners. Review runs (`review.yml`) count toward the same queues. When several still have
+carries the agent and the queue reads that until the agent job exists. That job is the called one
+named `agent / …`, not `agent / Board: Ready`. A dispatch pinned to other labels is not still
+queued once that job exists, and it does not count toward `AIQ_REPO_MAX_ACTIVE`. An empty agent
+with a `grok-…` model counts as Grok, because that job uses the Grok runners. Review runs
+(`review.yml`) count toward the same queues. When several still have
 room, the one with the most usage budget left wins, if the governor's pace is known: its `gap` is
 how far past the week's target (positive means over), so the agent furthest under it wins. An agent
 with no pace number loses to one that has one. With no numbers, the first in the list wins. When
