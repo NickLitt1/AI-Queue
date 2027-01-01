@@ -82,7 +82,7 @@ test("agent.yml: auto picks on the control runner; a named agent, model or runne
 test("agent.yml: the run name carries the agent a skipped choose job will use", () => {
   // A skipped job's name is left as the raw expression, so the queue reads the run name instead.
   const runLine = agent.split("\n").find((l) => l.startsWith("run-name:"));
-  const expr = runLine.match(/format\(' \[agent=\{0\}\]', (.+)\) \}\}"$/)[1];
+  const expr = runLine.match(/format\(' \[agent=\{0\}\]', (.+?)\) \}\}\$\{\{ inputs\.job_id /)[1];
   const held = (given, vars = {}) => new Function("inputs", "vars", "startsWith", `return ${expr}`)(
     { agent: "", model: "", runner_labels: "", ...given }, vars, (s, p) => String(s).startsWith(p));
   const title = (given, vars) => `agent o/widgets #1 [agent=${held(given, vars)}]`;
