@@ -102,3 +102,10 @@ test("agent.yml: the run name carries the agent a skipped choose job will use", 
   assert.equal(agentFromRunTitle(`agent o/widgets #1 [job] [agent=${held({ agent: "claude", model: "grok-4" })}]`), "claude");
   assert.equal(agentFromRunTitle("agent o/widgets [agent=claude] [agent=grok]"), "grok");
 });
+
+test("agent.yml: the run title still ends in the job id, which is how callers find their run", () => {
+  const line = agent.split("\n").find((l) => l.startsWith("run-name:"));
+  assert.ok(line.endsWith("${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}\""), line);
+  assert.ok(line.indexOf("[agent={0}]") < line.indexOf("inputs.job_id"));
+  assert.equal(agentFromRunTitle("ship o/widgets #12 [agent=grok] [aiq-ship-12-g1]"), "grok");
+});
