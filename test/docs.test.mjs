@@ -36,6 +36,8 @@ test("auto's token, queue and control-runner notes say what a person has to set"
   assert.match(arch, /Pull requests: Read/);
   assert.match(arch, /review\.yml/);
   assert.match(arch, /reservations\.json/);
+  assert.match(arch, /name of a skipped job/);
+  assert.match(arch, /up to 100/);
   const setup = read("docs/runner-setup.md");
   assert.match(setup, /AIQ_BOARD_TOKEN/);
   assert.match(setup, /Pull requests: Read/);

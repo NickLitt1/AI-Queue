@@ -164,8 +164,10 @@ burst of dispatches spreads out instead of all landing on the same one. GitHub c
 `needs` another only after that dependency finishes, so a run can be chosen and still have no agent
 job while Board: Ready waits. Each pick is written to `reservations.json` on the control host (next
 to the governor state, `~/.local/state/ai-queue/`) and counted until that run's agent job exists.
-Choosing runs one at a time. A named agent's choose job is skipped, but its name carries the agent,
-so it counts the same way. Review runs (`review.yml`) count toward the same queues. When several still have
+Choosing runs one at a time, and up to 100 choose jobs can wait their turn. A named agent's choose
+job is skipped. GitHub leaves the name of a skipped job as the expression text, so the run name
+carries the agent and the queue reads that. An empty agent with a `grok-…` model counts as Grok,
+because that job uses the Grok runners. Review runs (`review.yml`) count toward the same queues. When several still have
 room, the one with the most usage budget left wins, if the governor's pace is known: its `gap` is
 how far past the week's target (positive means over), so the agent furthest under it wins. An agent
 with no pace number loses to one that has one. With no numbers, the first in the list wins. When

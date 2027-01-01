@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CHOOSE_JOB_NAME, agentForLabels, budgetFromPace, choiceFromLog, chooseAgent, countAgentJobs, originAuthor, parseJsonValues,
+  CHOOSE_JOB_NAME, agentForLabels, agentFromRunTitle, budgetFromPace, choiceFromLog, chooseAgent, countAgentJobs, originAuthor, parseJsonValues,
   reconcileReservations, repoFromTitle, runnerLabelsFor, runnerLabelsOutput, runnersByAgent,
 } from "../lib/choose-agent.mjs";
 
@@ -177,19 +177,57 @@ test("a finished choose and a queued Ready job count once the pick is reserved, 
   assert.deepEqual(countAgentJobs(runs, labels, "o/widgets", "", held), {
     queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
   });
-  // A named agent wears its name on the skipped choose job, so it counts with no reservation.
-  const named = [{
-    id: 6,
-    title: "agent o/widgets #2",
-    jobs: [
-      { name: "Choose agent [agent=grok]", status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
-      { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
-    ],
-  }];
-  assert.deepEqual(countAgentJobs(named, labels, "o/widgets").queued, { claude: 0, grok: 1 });
   assert.equal(CHOOSE_JOB_NAME.test("Choose agent [agent=grok]"), true);
   assert.equal(choiceFromLog("choose-agent: queue status queued not read\nchoose-agent: grok: idle runner\n"), "grok");
   assert.equal(choiceFromLog("::warning title=choose-agent::nope"), "");
+  // The bytes a downloaded job log actually has: a BOM, then a timestamp on every line.
+  const downloaded = "\uFEFF2026-12-31T22:35:55.1427048Z choose-agent: queue status queued not read\r\n"
+    + "2026-12-31T22:35:55.2000000Z ::warning title=choose-agent::nope\r\n"
+    + "2026-12-31T22:35:55.3000000Z choose-agent: grok: idle runner\r\n";
+  assert.equal(choiceFromLog(downloaded), "grok");
+  assert.equal(choiceFromLog("\uFEFF2026-12-31T22:35:55.1427048Z choose-agent: claude: idle runner"), "claude");
+});
+
+test("a named agent waiting on Ready is counted from the run title", () => {
+  const labels = { claude: ["claude-agent"], grok: ["grok-agent"] };
+  // GitHub lists a job skipped by `if` under the unevaluated expression, which names no agent.
+  const raw = "Choose agent [agent=${{ inputs.agent || (vars.AIQ_AUTO_DEFAULT == 'true' && 'auto' || 'claude') }}]";
+  const named = [{
+    id: 6,
+    title: "agent o/widgets #2 [agent=claude]",
+    jobs: [
+      { name: raw, status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
+      { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+    ],
+  }];
+  assert.deepEqual(countAgentJobs(named, labels, "o/widgets"), {
+    queued: { claude: 1, grok: 0 }, repoActive: { claude: 1, grok: 0 },
+  });
+  assert.equal(repoFromTitle(named[0].title), "o/widgets");
+  assert.deepEqual(countAgentJobs([{ ...named[0], title: "agent o/widgets #2" }], labels, "o/widgets").queued, { claude: 0, grok: 0 });
+  // An empty agent with a grok model occupies the Grok runners. The run title says grok, and that
+  // wins over a choose-job name that was evaluated as claude.
+  const grokModel = [{
+    id: 7,
+    title: "agent o/widgets #3 [agent=grok]",
+    jobs: [
+      { name: "Choose agent [agent=claude]", status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
+      { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+    ],
+  }];
+  assert.deepEqual(countAgentJobs(grokModel, labels, "o/widgets"), {
+    queued: { claude: 0, grok: 1 }, repoActive: { claude: 0, grok: 1 },
+  });
+  grokModel[0].jobs.push({ name: "agent #3", status: "waiting", labels: ["grok-agent"] });
+  assert.deepEqual(countAgentJobs(grokModel, labels, "o/widgets").queued, { claude: 0, grok: 1 });
+  // A name GitHub did evaluate still counts when the title has no agent marker.
+  assert.equal(countAgentJobs([{
+    id: 8, title: "agent o/widgets #8",
+    jobs: [{ name: "Choose agent [agent=grok]", status: "completed", conclusion: "skipped", labels: ["aiq-control"] }],
+  }], labels, "o/widgets").queued.grok, 1);
+  assert.equal(agentFromRunTitle("agent o/widgets [agent=claude] [agent=grok]"), "grok");
+  assert.equal(agentFromRunTitle("fix-round o/widgets PR #4 [job] [agent=codex]"), "codex");
+  assert.equal(repoFromTitle("fix-round o/widgets PR #4 [job] [agent=grok]"), "o/widgets");
 });
 
 test("reservations drop once the agent job exists, the run finishes, or they get old", () => {
@@ -271,6 +309,12 @@ if (key.startsWith("api user")) { process.stdout.write((spec.login || "me") + "\
 if (key.includes("/comments")) { process.stdout.write(spec.comments || ""); process.exit(0); }
 if (key.includes("actions/runners")) { process.stdout.write(spec.runners || ""); process.exit(0); }
 if (key.includes("/jobs/") && key.includes("/logs")) {
+  if (spec.logsRejectFlag && key.includes("--allow-escape-sequences")) {
+    fail("unknown flag: --allow-escape-sequences\\n\\nUsage: gh api <endpoint> [flags]\\n");
+  }
+  if (spec.logsNeedFlag && !key.includes("--allow-escape-sequences")) {
+    fail("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n");
+  }
   const id = (key.match(/jobs\\/(\\d+)\\/logs/) || [])[1];
   process.stdout.write((spec.logs && spec.logs[id]) || "");
   process.exit(0);
@@ -439,11 +483,66 @@ test("a pick made on another host is read back from the choose job's log", () =>
         { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
       ],
     }],
-    logs: { 501: "choose-agent: claude: idle runner\n" },
+    logs: { 501: "\uFEFF2026-12-31T22:35:55.1427048Z choose-agent: claude: idle runner\n" },
+    logsNeedFlag: true,
   });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(r.fields.agent, "grok");
-  assert.ok(r.calls.some((c) => c.includes("jobs/501/logs")));
+  assert.ok(r.calls.some((c) => c.includes("--allow-escape-sequences") && c.includes("jobs/501/logs")));
+});
+
+test("an older gh that rejects --allow-escape-sequences still reads the choose job's log", () => {
+  const r = runChoose({
+    runners: [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+    runs: [{
+      id: 10,
+      status: "in_progress",
+      title: "agent o/widgets #1 [agent=auto]",
+      jobs: [
+        { id: 501, name: "Choose agent [agent=auto]", status: "completed", conclusion: "success", labels: ["aiq-control"] },
+        { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+      ],
+    }],
+    logs: { 501: "\uFEFF2026-12-31T22:35:55.1427048Z choose-agent: claude: idle runner\n" },
+    logsRejectFlag: true,
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.fields.agent, "grok");
+  assert.ok(r.calls.some((c) => c.includes("jobs/501/logs") && !c.includes("--allow-escape-sequences")));
+});
+
+test("a named agent still waiting on Ready counts, so the next auto dispatch leaves it", () => {
+  const raw = "Choose agent [agent=${{ inputs.agent || (vars.AIQ_AUTO_DEFAULT == 'true' && 'auto' || 'claude') }}]";
+  const r = runChoose({
+    runners: [runner("online", false, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+    runs: [{
+      id: 10,
+      status: "in_progress",
+      title: "agent o/widgets #2 [agent=claude]",
+      jobs: [
+        { name: raw, status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
+        { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+      ],
+    }],
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(r.fields.agent, "grok");
+  // Claude's runner is busy. Counting the grok hold leaves both full, so the shortest queue is
+  // Claude. Missing the hold would leave Grok idle and pick Grok.
+  const grokModel = runChoose({
+    runners: [runner("online", true, "claude-agent"), runner("online", false, "grok-agent")].join("\n"),
+    runs: [{
+      id: 11,
+      status: "in_progress",
+      title: "agent o/widgets #3 [agent=grok]",
+      jobs: [
+        { name: raw, status: "completed", conclusion: "skipped", labels: ["aiq-control"] },
+        { name: "Board: Ready", status: "queued", labels: ["aiq-control"] },
+      ],
+    }],
+  });
+  assert.equal(grokModel.status, 0, grokModel.stderr + grokModel.stdout);
+  assert.equal(grokModel.fields.agent, "claude");
 });
 
 test("review jobs on an agent's runners count toward its queue", () => {

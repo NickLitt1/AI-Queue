@@ -212,9 +212,10 @@ on the target repos). A fine-grained token needs **Administration: Read** and **
 the control repo, and **Pull requests: Read** on each target repo.
 
 Each pick is recorded in `~/.local/state/ai-queue/reservations.json` (the runner user's home, next
-to the governor state) until that run's agent job exists, and choosing runs one at a time. Every
-runner with the control labels has to share that home, so the next choose sees the pick. A pick
-made on another host is read back from that job's log once it has finished.
+to the governor state) until that run's agent job exists. Choosing runs one at a time, and a
+waiting choose is kept. Every runner with the control labels has to share that home, so the next
+choose sees the pick. A pick made on another host is read back from that job's log once it has
+finished.
 
 ## CI
 

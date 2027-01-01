@@ -1,5 +1,7 @@
 # actionlint (<= 1.7.12) predates the documented job.workflow_sha property
 # (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context).
+# It also predates concurrency.queue. GitHub accepts `queue: max` (up to 100 pending
+# jobs): https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 paths:
   .github/workflows/agent-job.yml:
     ignore:
@@ -10,3 +12,6 @@ paths:
   .github/workflows/agent-test.yml:
     ignore:
       - 'property "workflow_sha" is not defined in object type'
+  template/control-repo/.github/workflows/agent.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

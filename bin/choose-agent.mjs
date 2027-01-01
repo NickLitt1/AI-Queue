@@ -5,8 +5,9 @@
 //
 // The pick is recorded in a reservations file on this host, keyed by run id, and counted until
 // that run's agent job exists. Choosing holds a lock on the file so two control runners on this
-// host can't pick at the same time; the workflow also serializes the job across hosts. A pick made
-// on another host is read back from that choose job's log.
+// host can't pick at the same time; the workflow also serializes the job across hosts and keeps
+// waiting chooses (up to 100) instead of cancelling them. A pick made on another host is read
+// back from that choose job's log.
 //
 //   AIQ_AUTO_AGENTS       comma list, preference order
 //   AIQ_REPO_MAX_ACTIVE   optional per-repo cap (queued or running) per agent, agent.yml and review.yml
@@ -62,6 +63,21 @@ function gh(args) {
   const r = runGh(["gh"], args, { timeout: 30_000, env });
   if (r.status !== 0) throw new Error(ghFailure(r, `gh ${args.slice(0, 2).join(" ")}`));
   return r.stdout;
+}
+
+/**
+ * A job log. gh refuses to print one that contains terminal escapes unless passed
+ * `--allow-escape-sequences`, and Actions logs often contain them. An older gh has no such flag
+ * and exits with `unknown flag`, so try again without it. Any other failure is the caller's.
+ */
+function jobLog(control, jobId) {
+  const endpoint = `repos/${control}/actions/jobs/${jobId}/logs`;
+  try {
+    return gh(["api", "--allow-escape-sequences", endpoint]);
+  } catch (e) {
+    if (/unknown flag: --allow-escape-sequences/i.test(String(e?.message ?? ""))) return gh(["api", endpoint]);
+    throw e;
+  }
 }
 
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -149,7 +165,7 @@ function fillFromLogs(control, runs, labelsByAgent, saved) {
       && String(j?.conclusion ?? "").toLowerCase() === "success" && j.id != null);
     if (!job) continue;
     try {
-      const agent = choiceFromLog(gh(["api", `repos/${control}/actions/jobs/${job.id}/logs`]));
+      const agent = choiceFromLog(jobLog(control, job.id));
       if (agent) saved[id] = { agent, repo: repoFromTitle(run.title), at: new Date().toISOString() };
     } catch (e) {
       missed++;

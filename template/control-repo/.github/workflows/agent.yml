@@ -27,7 +27,12 @@
 # `read:org` and `read:discussion` for private repos): the board steps use it instead of the runner
 # host's gh login.
 name: agent
-run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}"
+# The `[agent=…]` suffix is the agent this run will hold a runner for. The queue reads it from the
+# run title: GitHub does not evaluate the name of a job skipped by `if`, so a named dispatch cannot
+# be counted from the choose job's name. `auto` means the choose job will pick. An empty agent with
+# a `grok-…` model counts as Grok, because that job uses the Grok runners. A named agent wins over
+# the model, same as `runner_labels` below.
+run-name: "${{ inputs.skill || 'agent' }} ${{ inputs.repo }}${{ inputs.pr && format(' PR #{0}', inputs.pr) || inputs.issue && format(' #{0}', inputs.issue) || '' }}${{ inputs.job_id && format(' [{0}]', inputs.job_id) || '' }}${{ format(' [agent={0}]', (inputs.agent == 'grok' || (inputs.agent == 'auto' || inputs.agent == '') && startsWith(inputs.model, 'grok')) && 'grok' || (inputs.agent != '' && inputs.agent != 'auto' && inputs.agent) || ((inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) && inputs.model == '' && inputs.runner_labels == '') && 'auto' || 'claude') }}"
 
 on:
   workflow_dispatch:
@@ -80,17 +85,21 @@ jobs:
   # A short job on the control runner. A named agent, model or runner_labels skips it, and so does
   # an empty agent unless AIQ_AUTO_DEFAULT is true (empty keeps meaning Claude). The job always
   # exits 0: a choice that can't be made runs on Claude, and the summary says why.
-  # The name keeps the requested agent, so a named dispatch still counts while its agent job
-  # doesn't exist yet (GitHub creates that job only after Board: Ready finishes). `auto` is not
-  # an agent name: the pick itself is recorded on the control host.
+  # While this job is skipped, its name stays the raw expression (GitHub does not evaluate it),
+  # so a named dispatch is counted from the run name instead. `auto` is not an agent name: the
+  # pick itself is recorded on the control host. When this job does run, the name is `[agent=auto]`.
   pick:
     name: Choose agent [agent=${{ inputs.agent || (vars.AIQ_AUTO_DEFAULT == 'true' && 'auto' || 'claude') }}]
     if: ${{ inputs.model == '' && inputs.runner_labels == '' && (inputs.agent == 'auto' || (inputs.agent == '' && vars.AIQ_AUTO_DEFAULT == 'true')) }}
     # One choose at a time, including when several control runners are online. The next one then
-    # sees this pick's reservation. Don't cancel: a waiting dispatch is a real job.
+    # sees this pick's reservation. `queue: max` lets up to 100 chooses wait. The default queue
+    # keeps only one pending job and cancels it when another arrives, and that run would then
+    # start with no pick. The running choose is left alone (`cancel-in-progress: true` cannot
+    # be combined with `queue: max`).
     concurrency:
       group: aiq-choose
       cancel-in-progress: false
+      queue: max
     runs-on: ${{ fromJSON(vars.AIQ_CONTROL_LABELS || '["aiq-control"]') }}
     timeout-minutes: 5
     continue-on-error: true

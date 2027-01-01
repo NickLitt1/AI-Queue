@@ -32,9 +32,10 @@ gh workflow run agent.yml -R <this-repo> -f repo=owner/name -f issue=123 -f agen
 
 `auto` considers those agents, in that order, and only if one of their runners is online. It prefers
 an agent with an idle runner, and counts jobs already queued so a burst of dispatches spreads out.
-A pick is recorded on the control host until that run's agent job exists, and choosing runs one at
-a time, so the next dispatch sees it even while Board: Ready is still queued. Review jobs count
-toward the same queues. When several have room, the one furthest under its usage budget wins, if the runner governor's pace
+A pick is recorded on the control host until that run's agent job exists. Choosing runs one at a
+time, and a waiting choose is kept (up to 100), so the next one sees the pick even while Board:
+Ready is still queued. A named agent is counted from the run name until its agent job exists.
+Review jobs count toward the same queues. When several have room, the one furthest under its usage budget wins, if the runner governor's pace
 is known; otherwise the first in the list. When all are busy, the shortest queue wins. The run
 summary says which agent was chosen and why, in one line.
 

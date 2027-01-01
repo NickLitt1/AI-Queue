@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHOOSE_JOB_NAME } from "../lib/choose-agent.mjs";
+import { CHOOSE_JOB_NAME, agentFromRunTitle } from "../lib/choose-agent.mjs";
 
 const agent = readFileSync(new URL("../template/control-repo/.github/workflows/agent.yml", import.meta.url), "utf8");
 const inputs = agent.slice(agent.indexOf("workflow_dispatch:"), agent.indexOf("\npermissions:"));
@@ -49,7 +49,7 @@ test("agent.yml: stays within GitHub's workflow_dispatch input cap", () => {
 test("agent.yml: auto picks on the control runner; a named agent, model or runner_labels is unchanged", () => {
   assert.match(agent, /name: Choose agent \[agent=\$\{\{ inputs\.agent \|\| \(vars\.AIQ_AUTO_DEFAULT == 'true' && 'auto' \|\| 'claude'\) \}\}\]\n {4}if: \$\{\{ inputs\.model == '' && inputs\.runner_labels == ''/);
   assert.match(agent, /vars\.AIQ_AUTO_DEFAULT == 'true'/);
-  assert.match(agent, /concurrency:\n {6}group: aiq-choose\n {6}cancel-in-progress: false/);
+  assert.match(agent, /concurrency:\n {6}group: aiq-choose\n {6}cancel-in-progress: false\n {6}queue: max\n/);
   assert.match(agent, /runs-on: \$\{\{ fromJSON\(vars\.AIQ_CONTROL_LABELS \|\| '\["aiq-control"\]'\) \}\}/);
   assert.match(agent, /GH_TOKEN: \$\{\{ secrets\.AIQ_BOARD_TOKEN \}\}/);
   assert.match(agent, /needs: \[pick, reject\]\n {4}# A skipped choose/);
@@ -77,4 +77,28 @@ test("agent.yml: auto picks on the control runner; a named agent, model or runne
   assert.equal(name({ agent: "auto" }).match(CHOOSE_JOB_NAME)[1], "auto");
   assert.equal(name({}).match(CHOOSE_JOB_NAME)[1], "claude");
   assert.equal(name({}, { AIQ_AUTO_DEFAULT: "true" }).match(CHOOSE_JOB_NAME)[1], "auto");
+});
+
+test("agent.yml: the run name carries the agent a skipped choose job will use", () => {
+  // A skipped job's name is left as the raw expression, so the queue reads the run name instead.
+  const runLine = agent.split("\n").find((l) => l.startsWith("run-name:"));
+  const expr = runLine.match(/format\(' \[agent=\{0\}\]', (.+)\) \}\}"$/)[1];
+  const held = (given, vars = {}) => new Function("inputs", "vars", "startsWith", `return ${expr}`)(
+    { agent: "", model: "", runner_labels: "", ...given }, vars, (s, p) => String(s).startsWith(p));
+  const title = (given, vars) => `agent o/widgets #1 [agent=${held(given, vars)}]`;
+  assert.equal(held({ agent: "claude" }), "claude");
+  assert.equal(held({ agent: "claude", model: "grok-4" }), "claude");
+  assert.equal(held({ agent: "grok", model: "opus" }), "grok");
+  assert.equal(held({ agent: "codex" }), "codex");
+  assert.equal(held({ agent: "auto" }), "auto");
+  assert.equal(held({}), "claude");
+  assert.equal(held({}, { AIQ_AUTO_DEFAULT: "true" }), "auto");
+  // An empty agent with a grok model uses the Grok runners, so the run name says grok.
+  assert.equal(held({ model: "grok-4" }), "grok");
+  assert.equal(held({ agent: "auto", model: "grok-4" }), "grok");
+  assert.equal(held({ agent: "auto", model: "opus" }), "claude");
+  assert.equal(held({ agent: "", model: "opus" }), "claude");
+  assert.equal(agentFromRunTitle(title({ model: "grok-4" })), "grok");
+  assert.equal(agentFromRunTitle(`agent o/widgets #1 [job] [agent=${held({ agent: "claude", model: "grok-4" })}]`), "claude");
+  assert.equal(agentFromRunTitle("agent o/widgets [agent=claude] [agent=grok]"), "grok");
 });
