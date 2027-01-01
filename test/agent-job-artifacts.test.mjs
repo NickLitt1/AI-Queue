@@ -31,10 +31,10 @@ function steps(text) {
   return text.split(/\n(?= {6}- name: )/).slice(1).map((s) => ({ name: s.match(/- name: (.*)/)[1], text: s }));
 }
 
-test("agent-job.yml: board_token is an optional secret given only to the three board steps", () => {
+test("agent-job.yml: board_token is an optional secret given only to the board steps", () => {
   assert.match(wf, /\n {6}board_token:\n {8}description: [^\n]*\n {8}required: false\n/);
   const using = steps(wf).filter((s) => s.text.includes("secrets.board_token")).map((s) => s.name);
-  assert.deepEqual(using, ['"Board: Ready"', '"Board: Running"', '"Board: final column"']);
+  assert.deepEqual(using, ['"Board: Ready"', '"Board: Running"', '"Board: final column"', '"Board: final column (control runner)"']);
   for (const s of steps(wf).filter((x) => x.text.includes("secrets.board_token"))) {
     // Not with a gh_command wrapper: that runs from the target repo's checkout.
     assert.match(s.text, /GH_TOKEN: \$\{\{ inputs\.gh_command == 'gh' && secrets\.board_token \|\| '' \}\}/);
@@ -52,8 +52,8 @@ test("agent-job.yml: Result and Track PR use the App token and its bot login", (
   for (const name of ["Result", "Track PR"]) {
     const s = steps(wf).find((x) => x.name === name);
     assert.ok(s, name);
-    assert.match(s.text, /GH_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}/, name);
-    assert.match(s.text, /AIQ_LOGIN: \$\{\{ steps\.app\.outputs\.app-slug && format\('\{0\}\[bot\]', steps\.app\.outputs\.app-slug\) \|\| '' \}\}/, name);
+    assert.match(s.text, /GH_TOKEN: \$\{\{ steps\.app\.outputs\.token \|\| steps\.broker\.outputs\.token \}\}/, name);
+    assert.match(s.text, /AIQ_LOGIN: \$\{\{ steps\.app\.outputs\.app-slug && format\('\{0\}\[bot\]', steps\.app\.outputs\.app-slug\) \|\| steps\.broker\.outputs\.login \|\| '' \}\}/, name);
     assert.ok(!s.text.includes("board_token"), name);
   }
 });

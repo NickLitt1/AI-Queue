@@ -54,6 +54,8 @@ commits and PR land in the public repo, as with any contributor.
      `AIQ_OWNER_APP_PRIVATE_KEY` to its App. A target under that owner (case-insensitive) gets its
      token from the second App; every other target uses `AIQ_APP_ID` as before. The variable set
      with a secret missing fails the run, never falls back. Put the repo in `AIQ_ALLOWED_REPOS` too.
+   - With a **token broker** (`AIQ_BROKER_URL`, [token-broker.md](token-broker.md)): same as `app`, but the App's
+     key is on the control host, not in the job's secrets. The board steps then run on the control runner.
    - Board steps (Ready, Running, final column, and the sweep in `watch.yml`) get secret
      `board_token` (`AIQ_BOARD_TOKEN`, a classic PAT: `project`, plus `repo`, `read:org` and `read:discussion` for private-repo items) as `GH_TOKEN` when
      it is set; no other step does. Unset, they use the host's `gh` login as before.

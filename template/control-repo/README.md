@@ -81,6 +81,7 @@ Details: [architecture.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/
 | `AIQ_HUMAN_CATEGORIES` | Which `needs-human=` tags put an item in Needs human, e.g. `go,secret,decision,prod-write,hand-merge`; others go to Blocked. Empty = all of them do |
 | `AIQ_WATCH_REPOS` | Repos the CI-wake watcher covers (default `AIQ_ALLOWED_REPOS`); leave out a repo with its own fix-round dispatcher |
 | `AIQ_CONTROL_LABELS` | JSON runner labels for the watcher and the `agent: auto` choose job (default `["aiq-control"]`) |
+| `AIQ_BROKER_URL` | Where agent runners reach your token broker, e.g. `http://10.0.2.2:8099`. Jobs then get their tokens there and no long-lived key goes to the agent host ([docs/token-broker.md](https://github.com/NickLitt1/AI-Queue/blob/main/docs/token-broker.md)). Empty = off |
 | `AIQ_OWNER_APP_OWNER` | A login whose repos get their token from the second App (`AIQ_OWNER_APP_ID`); empty = one App for every repo (#59) |
 | `AIQ_MAX_FIX_ROUNDS` | Fix rounds per PR before it's handed to a human (default 3) |
 | `AIQ_REVIEW_REPOS` | Repos whose PRs are reviewed until clear (see Reviews). Empty = off |

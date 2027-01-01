@@ -200,6 +200,7 @@ jobs:
       project_number: ${{ fromJSON(vars.AIQ_PROJECTS || '{}')[inputs.repo] || vars.AIQ_PROJECT_NUMBER }}
       project_field: ${{ vars.AIQ_PROJECT_FIELD || 'Agent' }}
       owner_app_owner: ${{ vars.AIQ_OWNER_APP_OWNER }}
+      broker_url: ${{ vars.AIQ_BROKER_URL }}
     secrets:
       app_id: ${{ secrets.AIQ_APP_ID }}
       app_private_key: ${{ secrets.AIQ_APP_PRIVATE_KEY }}

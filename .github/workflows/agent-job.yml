@@ -20,6 +20,8 @@
 #                            (App tokens can't reach one). Only the three board steps (Ready, Running,
 #                            final column) get it, never a step that runs agent or target-repo code
 #                            (so not with a gh_command wrapper either).
+# With broker_url (docs/token-broker.md) the agent job gets none of these: a token broker on the control
+# host holds the App key, and the board steps run on the control runner. Pass no secrets then.
 # Without board_token the board steps use the host's gh login (or gh_command); without the App,
 # checkout, the agent, finish and track-pr do. With both set, no step needs a gh login on the host.
 name: agent-job
@@ -149,6 +151,10 @@ on:
         description: "A login (user or org). Targets under it mint their token from owner_app_id / owner_app_private_key instead of app_id (case-insensitive match). Empty = one App for every target."
         type: string
         default: ""
+      broker_url:
+        description: "Where this repo's agent runners reach the token broker (docs/token-broker.md), e.g. http://10.0.2.2:8099. The agent job then gets its tokens there, and the board moves happen on the control runner (ready_labels, default aiq-control). Empty = off."
+        type: string
+        default: ""
     secrets:
       app_id:
         description: "Optional GitHub App id. With app_private_key, the agent gets a 1-hour token scoped to the target repo and pushes as the App (its PRs trigger CI). Without, it uses the runner host's credentials."
@@ -183,10 +189,13 @@ jobs:
   # waiting instead of not at all.
   queued:
     name: "Board: Ready"
-    if: inputs.ready_labels != '' && inputs.project_owner != '' && (inputs.issue != '' || inputs.pr != '')
-    runs-on: ${{ fromJSON(inputs.ready_labels) }}
+    if: inputs.broker_url != '' || inputs.ready_labels != '' && inputs.project_owner != '' && (inputs.issue != '' || inputs.pr != '')
+    runs-on: ${{ fromJSON(inputs.ready_labels || '["aiq-control"]') }}
     timeout-minutes: 5
     continue-on-error: true
+    outputs:
+      ticket: ${{ steps.grant.outputs.ticket }}
+      post_ticket: ${{ steps.grant.outputs.post_ticket }}
     env:
       AIQ_GH: ${{ inputs.gh_command }}
       TARGET_REPO: ${{ inputs.repo || github.repository }}
@@ -203,7 +212,27 @@ jobs:
             bin
             lib
           persist-credentials: false
+      # The ticket is no key: it gets tokens for this job's repo only, and the last job ends it.
+      - name: Ticket for the token broker
+        id: grant
+        if: inputs.broker_url != ''
+        env:
+          ALLOWED: ${{ inputs.allowed_repos }}
+          REVIEW: ${{ inputs.review_sha != '' }}
+          MINUTES: ${{ inputs.timeout_minutes }}
+          OWNER: ${{ inputs.project_owner }}
+          NUMBER: ${{ inputs.project_number }}
+          FIELD: ${{ inputs.project_field }}
+        run: |
+          args=(--repo "$TARGET_REPO" --allowed "$ALLOWED" --minutes "$MINUTES")
+          [[ "$REVIEW" != true ]] || args+=(--review)
+          url=""
+          if [[ "$ISSUE" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE"
+          elif [[ "$PR" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR"; fi
+          [[ -z "$OWNER" || -z "$url" ]] || args+=(--board-owner "$OWNER" --board-number "$NUMBER" --board-field "$FIELD" --board-url "$url")
+          node aiq/bin/broker-grant.mjs grant "${args[@]}"
       - name: "Board: Ready"
+        if: inputs.project_owner != '' && (inputs.issue != '' || inputs.pr != '')
         env:
           OWNER: ${{ inputs.project_owner }}
           NUMBER: ${{ inputs.project_number }}
@@ -234,6 +263,7 @@ jobs:
       verdict: ${{ steps.finish.outputs.verdict }}
       session_id: ${{ steps.finish.outputs.session_id }}
       review: ${{ steps.post_review.outputs.review }}
+      gated_until: ${{ steps.finish.outputs.gated_until }}
     env:
       # Target repo in repo/, AI-Queue scripts in aiq/ (checkout paths must be inside the workspace).
       AIQ_HOME: ${{ github.workspace }}/aiq
@@ -254,6 +284,9 @@ jobs:
       HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
       HAS_OWNER_APP: ${{ secrets.owner_app_id != '' && secrets.owner_app_private_key != '' }}
       OWNER_APP_OWNER: ${{ inputs.owner_app_owner }}
+      # Read by the runner's credential helper too, which gets later tokens from the broker.
+      AIQ_BROKER_URL: ${{ inputs.broker_url }}
+      AIQ_BROKER_TICKET: ${{ needs.queued.outputs.ticket }}
     steps:
       - name: Resolve target
         id: target
@@ -275,13 +308,18 @@ jobs:
           fi
           # A second App for one other owner (#59). Set but missing a secret: fail, never fall back.
           app=default
-          if [[ -n "$OWNER_APP_OWNER" ]]; then
+          if [[ -n "${AIQ_BROKER_URL:-}" ]]; then
+            app=broker
+            if [[ "$HAS_APP" == true || "$HAS_OWNER_APP" == true ]]; then
+              echo "::warning title=App keys reach the agent host::broker_url is set, but the caller still passes App keys to this job. Remove them (docs/token-broker.md)."
+            fi
+          elif [[ -n "$OWNER_APP_OWNER" ]]; then
             [[ "$OWNER_APP_OWNER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::owner_app_owner must be a login"; exit 1; }
             [[ "$HAS_OWNER_APP" == true ]] || { echo "::error::owner_app_owner is $OWNER_APP_OWNER, but the owner_app_id / owner_app_private_key secrets are not both set"; exit 1; }
             owner="${TARGET_REPO%%/*}"
             [[ "${OWNER_APP_OWNER,,}" == "${owner,,}" ]] && app=owner
           fi
-          if [[ "$app" == owner ]]; then auth=app
+          if [[ "$app" != default ]]; then auth=app
           elif [[ "$HAS_APP" == true ]]; then auth=app
           elif [[ "$TARGET_REPO" == "$GITHUB_REPOSITORY" ]]; then auth=self
           else auth=host; fi
@@ -317,10 +355,18 @@ jobs:
           path: aiq
           persist-credentials: false
 
+      # With a broker: the same kind of tokens, from a host that runs no agent.
+      - name: Tokens from the broker
+        id: broker
+        if: steps.target.outputs.app == 'broker'
+        env:
+          POST_TICKET: ${{ needs.queued.outputs.post_ticket }}
+        run: node "$AIQ_HOME/bin/broker-token.mjs"
+
       # auth=app: a token scoped to the target repo; the agent pushes and calls gh as the App.
       - name: App token
         id: app
-        if: steps.target.outputs.auth == 'app'
+        if: steps.target.outputs.auth == 'app' && steps.target.outputs.app != 'broker'
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
@@ -332,7 +378,7 @@ jobs:
       # ignores the permission inputs and returns a token with everything the App may do.
       - name: App token (read-only, for a review)
         id: app_read
-        if: steps.target.outputs.auth == 'app' && inputs.review_sha != ''
+        if: steps.target.outputs.auth == 'app' && steps.target.outputs.app != 'broker' && inputs.review_sha != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
@@ -347,7 +393,7 @@ jobs:
       - name: Check the PR to review
         if: inputs.review_sha != ''
         env:
-          GH_TOKEN: ${{ steps.app_read.outputs.token }}
+          GH_TOKEN: ${{ steps.app_read.outputs.token || steps.broker.outputs.token }}
           SHA: ${{ inputs.review_sha }}
         run: |
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
@@ -362,7 +408,7 @@ jobs:
         with:
           repository: ${{ env.TARGET_REPO }}
           ref: ${{ inputs.review_sha || inputs.ref }}
-          token: ${{ steps.app_read.outputs.token || steps.app.outputs.token || github.token }}
+          token: ${{ steps.app_read.outputs.token || steps.app.outputs.token || steps.broker.outputs.token || github.token }}
           path: repo
           fetch-depth: 0
           persist-credentials: ${{ steps.target.outputs.auth == 'app' }}
@@ -372,6 +418,9 @@ jobs:
       - name: Fetch agent files
         if: inputs.agent != ''
         uses: actions/checkout@v4
+        env:
+          # Only the token below: a hardened runner's helper has none for this repo when there is a broker.
+          GIT_CONFIG_COUNT: "0"
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.sha }}
@@ -388,12 +437,17 @@ jobs:
           TARGET_REF: ${{ inputs.review_sha || inputs.ref }}
         run: bash "$AIQ_HOME/bin/checkout-target.sh" "$TARGET_REPO" "$GITHUB_WORKSPACE/repo" "$TARGET_REF"
 
+      # The first tokens last an hour; a job may take longer.
+      - name: Later tokens from the broker too
+        if: steps.target.outputs.app == 'broker'
+        run: node "$AIQ_HOME/bin/broker-token.mjs" --install
+
       # Same credentials as the agent's own push. Not in a review: that one must not be able to push.
       - name: Check push access
         id: push
         if: inputs.check_push && inputs.review_sha == ''
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.broker.outputs.token }}
         run: bash "$AIQ_HOME/bin/check-push.sh" "$GITHUB_WORKSPACE/repo" "$TARGET_REPO"
 
       # Stops here, before any setup work, when the agent or model is no good.
@@ -402,7 +456,7 @@ jobs:
         run: node "$AIQ_HOME/bin/agent-spec.mjs" --resolve
 
       - name: "Board: Running"
-        if: inputs.project_owner != '' && steps.item.outputs.url != ''
+        if: inputs.broker_url == '' && inputs.project_owner != '' && steps.item.outputs.url != ''
         continue-on-error: true
         working-directory: repo
         env:
@@ -459,7 +513,7 @@ jobs:
           AIQ_TARGET_REPO: ${{ env.TARGET_REPO }}
           AIQ_DEPS_STATE: ${{ steps.deps.outputs.state }}
           # Only set with auth=app; empty otherwise, so gh falls back to the host login.
-          GH_TOKEN: ${{ steps.app_read.outputs.token || steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app_read.outputs.token || steps.app.outputs.token || steps.broker.outputs.token }}
         working-directory: repo
         run: bash "$AIQ_HOME/bin/run-agent.sh"
 
@@ -481,13 +535,13 @@ jobs:
           EXPLAIN: ${{ inputs.explain_needs_human && inputs.review_sha == '' }}
           AGENT: ${{ steps.spec.outputs.agent }}
           SETUP_ERROR: >-
-            ${{ steps.spec.outputs.error || steps.push.outputs.error || steps.agent.outputs.error
+            ${{ steps.broker.outputs.error || steps.spec.outputs.error || steps.push.outputs.error || steps.agent.outputs.error
             || (steps.app.outcome == 'failure' || steps.app_read.outcome == 'failure') && 'no GitHub App token for the target repo: is the App installed on it?'
             || (steps.checkout.outcome == 'failure' || steps.clone.outcome == 'failure') && 'could not check out the target repo: does this runner have access to it?'
             || '' }}
           # Same identity as Track PR: the App token with auth=app, else the host's gh login.
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.broker.outputs.token }}
+          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || steps.broker.outputs.login || '' }}
         run: |
           # Unset: what the runner host's own environment says, if anything.
           [[ -z "$HUMAN_CATEGORIES" ]] || export AIQ_HUMAN_CATEGORIES="$HUMAN_CATEGORIES"
@@ -506,7 +560,8 @@ jobs:
         id: post_review
         if: inputs.review_sha != '' && steps.agent.outcome == 'success'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.broker.outputs.post_token }}
+          AIQ_BROKER_TICKET: ${{ needs.queued.outputs.post_ticket }}
           SHA: ${{ inputs.review_sha }}
           ROUND: ${{ inputs.review_round }}
         run: |
@@ -518,17 +573,21 @@ jobs:
       # A review's fix round that stops on purpose (BLOCKED) isn't a lost one: the watcher must not run it again.
       - name: App token (new, the job's may have expired)
         id: app_late
-        if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status) && steps.target.outputs.auth == 'app'
+        if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status) && steps.target.outputs.auth == 'app' && steps.target.outputs.app != 'broker'
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_id || secrets.app_id }}
           private-key: ${{ steps.target.outputs.app == 'owner' && secrets.owner_app_private_key || secrets.app_private_key }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
+      - name: Token from the broker (new, the job's may have expired)
+        id: broker_late
+        if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status) && steps.target.outputs.app == 'broker'
+        run: node "$AIQ_HOME/bin/broker-token.mjs"
       - name: Leave the PR to a human
         if: always() && startsWith(inputs.job_id, 'aiq-review-fix-') && contains(fromJSON('["Blocked","Needs human","Time gated"]'), steps.finish.outputs.status)
         env:
-          GH_TOKEN: ${{ steps.app_late.outputs.token }}
+          GH_TOKEN: ${{ steps.app_late.outputs.token || steps.broker_late.outputs.token }}
           STATUS: ${{ steps.finish.outputs.status }}
           JOB_ID: ${{ inputs.job_id }}
         run: |
@@ -543,9 +602,9 @@ jobs:
         if: always() && inputs.track_prs && inputs.review_sha == '' && !startsWith(inputs.job_id, 'aiq-review-fix-') && steps.finish.outputs.status != 'Failed'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.broker.outputs.token }}
           # An installation token can't call GET /user, so name the bot whose markers count.
-          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
+          AIQ_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || steps.broker.outputs.login || '' }}
           # As the caller gave them: fix rounds send the same inputs back.
           AGENT: ${{ inputs.agent }}
           MODEL: ${{ inputs.model }}
@@ -569,7 +628,7 @@ jobs:
           AIQ_MODEL: ${{ inputs.model || steps.spec.outputs.model }}
           AIQ_ISSUE: ${{ inputs.issue }}
           AIQ_PR: ${{ inputs.pr }}
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.broker.outputs.token }}
         run: |
           [[ -f "$RUNNER_TEMP/aiq-hooks/finish.sh" ]] || exit 0
           [[ -n "$GH_TOKEN" ]] || unset GH_TOKEN
@@ -607,7 +666,7 @@ jobs:
 
       - name: "Board: final column"
         id: board_final
-        if: always() && inputs.project_owner != '' && steps.item.outputs.url != ''
+        if: always() && inputs.broker_url == '' && inputs.project_owner != '' && steps.item.outputs.url != ''
         continue-on-error: true
         # Without a checkout from this job, repo/ is missing or holds an earlier job's clone (maybe of
         # another repo), whose gh_command wrapper must not run.
@@ -647,3 +706,61 @@ jobs:
         run: |
           echo "::error title=Needs human, and nobody was told::This run needs a person (Needs human, or unpushed work), but its comment on the issue or PR failed (see the Result step). With a GitHub App, it needs Issues: write."
           exit 1
+
+  # Only with a broker: ends the job's ticket and moves the board item, on the control runner. The agent
+  # host has neither token, so what it reports is checked here before it is used.
+  close:
+    name: "Board: final column"
+    needs: [queued, agent]
+    if: ${{ always() && inputs.broker_url != '' }}
+    runs-on: ${{ fromJSON(inputs.ready_labels || '["aiq-control"]') }}
+    timeout-minutes: 5
+    env:
+      AIQ_GH: ${{ inputs.gh_command }}
+      AIQ_TZ: ${{ vars.AIQ_TZ || 'UTC' }}
+      TARGET_REPO: ${{ inputs.repo || github.repository }}
+      ISSUE: ${{ inputs.issue }}
+      PR: ${{ inputs.pr }}
+    steps:
+      - name: Fetch AI-Queue scripts
+        uses: actions/checkout@v4
+        with:
+          repository: NickLitt1/AI-Queue
+          ref: ${{ inputs.ai_queue_ref || job.workflow_sha || 'main' }}
+          path: aiq
+          sparse-checkout: |
+            bin
+            lib
+          persist-credentials: false
+      - name: End the ticket
+        id: revoke
+        continue-on-error: true
+        env:
+          AIQ_BROKER_TICKET: ${{ needs.queued.outputs.ticket }}
+        run: node aiq/bin/broker-grant.mjs revoke
+      # Not when the next job for this item has begun: it is Running again.
+      - name: "Board: final column (control runner)"
+        if: inputs.project_owner != '' && (inputs.issue != '' || inputs.pr != '') && steps.revoke.outputs.busy != 'true'
+        continue-on-error: true
+        env:
+          OWNER: ${{ inputs.project_owner }}
+          NUMBER: ${{ inputs.project_number }}
+          FIELD: ${{ inputs.project_field }}
+          STATUS: ${{ needs.agent.outputs.status }}
+          GATED_UNTIL: ${{ needs.agent.outputs.gated_until }}
+          GH_TOKEN: ${{ inputs.gh_command == 'gh' && secrets.board_token || '' }}
+        run: |
+          [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::repo must be owner/name"; exit 1; }
+          if [[ "$ISSUE" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/issues/$ISSUE"
+          elif [[ "$PR" =~ ^[0-9]+$ ]]; then url="$GITHUB_SERVER_URL/$TARGET_REPO/pull/$PR"
+          else echo "::error::issue/pr must be a number"; exit 1; fi
+          extra=()
+          case "$STATUS" in
+            Done|"In review"|"Needs human"|Failed) ;;
+            Blocked) extra=(--fallback "Needs human") ;;
+            "Time gated")
+              if [[ "$GATED_UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then extra=(--date-field "Gated until" --date "$GATED_UNTIL"); fi
+              extra+=(--fallback "Blocked,Needs human") ;;
+            *) STATUS=Failed ;;
+          esac
+          node aiq/bin/board.mjs --owner "$OWNER" --project "$NUMBER" --url "$url" --field "$FIELD" --value "$STATUS" --keep-time-gate "${extra[@]}"

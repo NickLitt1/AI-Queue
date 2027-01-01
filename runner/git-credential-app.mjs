@@ -24,6 +24,11 @@
 //   AIQ_ALLOW_INSTALLATION_WIDE=1     Opt-in needed for an owner-only or path-less request (a token
 //                    for every repo in the installation). Off by default: such requests are refused.
 //
+// On a job that has a token broker (docs/token-broker.md) this host has no App key: the helper asks the
+// broker instead, and the broker decides the repo and the permissions. Nothing above then applies.
+//   AIQ_BROKER_URL     Where the broker listens, set by the workflow with the next one.
+//   AIQ_BROKER_TICKET  The job's ticket. Set: always the broker, never a key that is still here.
+//
 // Every token request names its permissions, so a token never carries everything the App has. The
 // response is checked: if GitHub grants more than was asked for (another permission, a higher
 // level, another repo), the helper refuses and prints no credential. Nothing secret is written to
@@ -165,6 +170,31 @@ export function allowedRepos(env = process.env) {
   return map;
 }
 
+/** A token from the broker: { token, login, repo }. Throws with the broker's reason. */
+export async function brokerToken({ url, ticket, repo = "" }) {
+  if (!/^https?:\/\/[^\s]+$/.test(url || "")) throw new Error("AIQ_BROKER_URL is not set");
+  const res = await fetch(`${url.replace(/\/+$/, "")}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket, repo }),
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
+  }).catch((e) => { throw new Error(`can't reach it (${e.cause?.code || e.name})`); });
+  const json = await res.json().catch(() => ({}));
+  if (res.status !== 200 || !/^[A-Za-z0-9_.-]+$/.test(json.token || "")) throw new Error(json.error || `HTTP ${res.status}`);
+  return json;
+}
+
+/** From the broker when the job has a ticket, else from the App key on this host. */
+async function getToken(target, kind) {
+  if (!process.env.AIQ_BROKER_TICKET) return mint(target, kind);
+  if (!target.owner || !target.repo) fail("no repo in the request (set credential.useHttpPath)");
+  try {
+    const r = await brokerToken({ url: process.env.AIQ_BROKER_URL, ticket: process.env.AIQ_BROKER_TICKET, repo: `${target.owner}/${target.repo}` });
+    return r.token;
+  } catch (e) { return fail(`token broker: ${e.message}`); }
+}
+
 export async function mint({ owner, repo }, kind = "git") {
   let readOnly = false;
   const wide = !(owner && repo);
@@ -227,7 +257,7 @@ async function main() {
   if (op === "token") {
     const target = parsePath(process.argv[3] || "");
     if (!target.owner) fail("usage: token OWNER[/REPO]");
-    process.stdout.write(`${await mint(target, "gh")}\n`);
+    process.stdout.write(`${await getToken(target, "gh")}\n`);
     return;
   }
   if (op !== "get") {
@@ -238,7 +268,7 @@ async function main() {
   const req = await readStdin();
   if (req.protocol !== "https" && req.protocol !== "http") return;
   if ((req.host || "").toLowerCase() !== HOST.toLowerCase()) return;
-  const token = await mint(parsePath(req.path), "git");
+  const token = await getToken(parsePath(req.path), "git");
   process.stdout.write(`username=x-access-token\npassword=${token}\n`);
 }
 

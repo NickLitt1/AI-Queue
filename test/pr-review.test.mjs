@@ -269,7 +269,7 @@ test("agent-job.yml: a reviewer gets the read-only token, and the PR is checked 
   assert.match(step("Leave the PR to a human"), /startsWith\(inputs\.job_id, 'aiq-review-fix-'\) && contains\(.*Blocked.*Needs human.*steps\.finish\.outputs\.status\)/);
   assert.match(step("Track PR"), /!startsWith\(inputs\.job_id, 'aiq-review-fix-'\)/);
   assert.ok(reviewFixJobId(5, A).startsWith("aiq-review-fix-"));
-  assert.match(step("Run agent"), /GH_TOKEN: \$\{\{ steps\.app_read\.outputs\.token \|\| steps\.app\.outputs\.token \}\}/);
+  assert.match(step("Run agent"), /GH_TOKEN: \$\{\{ steps\.app_read\.outputs\.token \|\| steps\.app\.outputs\.token \|\| steps\.broker\.outputs\.token \}\}/);
   assert.match(step("Check out the target repo"), /token: \$\{\{ steps\.app_read\.outputs\.token \|\| /);
   assert.ok(wf.indexOf("- name: Check the PR to review") < wf.indexOf("- name: Check out the target repo"));
   assert.ok(wf.indexOf("- name: Fetch AI-Queue scripts", wf.indexOf("  agent:\n")) < wf.indexOf("- name: Check the PR to review"));
