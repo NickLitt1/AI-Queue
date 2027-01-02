@@ -46,6 +46,7 @@ comes later: [another repo, updates, reviews and auto-merge](docs/setup-with-ai.
 | `bin/merge-prs.mjs`, `bin/submit-review.mjs`, `lib/pr-merge.mjs` | Auto-merge (off by default): merge what the reviewer App approved |
 | `bin/new-reviewer-app.mjs` | Creates the reviewer App in a few clicks and stores its key |
 | `bin/watch-prs.mjs`, `bin/track-pr.mjs`, `lib/pr-watch.mjs`, `lib/dispatch.mjs` | CI wake: watch agent PRs; mark the PRs agents open |
+| `bin/pickup.mjs`, `lib/pickup.mjs`, `lib/starts-after.mjs`, `lib/close-keywords.mjs` | Issue pickup, report only so far: which labelled issues could start a job, and why the others wait ([docs/architecture.md](docs/architecture.md#issue-pickup)) |
 | `lib/pr-review.mjs`, `bin/post-review.mjs` | Review loop: review, fix, review again until clear ([docs/architecture.md](docs/architecture.md#reviews)) |
 | `runner/install-watch-timer.sh` | systemd timer that starts the watcher every 10 min (GitHub cron is best effort) |
 | `bin/governor.mjs`, `bin/governor-apply.mjs`, `lib/governor.mjs`, `runner/install-governor.sh` | Board header with pace and the next slot time (pin the board's status update panel to keep it in view); optionally pace-managed runners |

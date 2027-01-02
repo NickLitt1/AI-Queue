@@ -217,6 +217,49 @@ To set up a Grok host, as the runner's user:
 
 Grok runs with `--trust`, so the repo's `AGENTS.md` / `CLAUDE.md`, permission rules and hooks load.
 
+## Issue pickup
+
+**Report only so far:** nothing runs it by itself, and it starts no jobs. `bin/pickup.mjs` prints which
+labelled issues could start a job now, and why each other one waits. It only reads, with the `gh` login of
+whoever runs it:
+
+```bash
+node bin/pickup.mjs --control OWNER/CONTROL-REPO \
+  --repos '{"OWNER/REPO": {"skill": "ship", "priority": ["urgent"], "max": 2}}'
+```
+
+A repo that isn't in `--repos` is never read. Settings per repo, all optional:
+
+| Setting | Default | What |
+|---|---|---|
+| `label` | `ai:ready` | The label that approves an issue for the queue |
+| `labelers` | none | Bots whose label counts too, by login (`my-app[bot]`) |
+| `hold` | `["blocked"]` | Labels that keep an issue waiting. `hold`, `hold-…`, `do-not-merge` and `ai-queue-off` always do |
+| `priority` | none | Labels that go first, most urgent first. Then the oldest issue |
+| `skill` | none | The repo's skill to run; without one the agent works the issue |
+| `max` | 1 | Most jobs at once for the repo. Reviews don't count |
+
+A repo with a setting that isn't understood is left out, with a warning.
+
+**A person approves each issue.** The label counts only when a person added it. A queue that approves what
+its own jobs find keeps itself busy: each fix is checked, and the check files the next issue. `labelers`
+lets one bot's label count, for example one that copies approvals from elsewhere. An agent that uses a
+person's own login can't be told apart from that person, so give agents an App.
+
+An approved issue waits when a job is running for it, when an open PR says it closes it, or when such a PR
+was merged after the label was added. To have more done after a merge, take the label off and add it again.
+
+**Order.** A line of its own in the issue, or in a comment by someone who can change the repo:
+
+```
+Starts after: #12 merged
+Starts after: #12 closed, 2026-12-11T09:00-05:00
+After #12
+```
+
+All conditions have to be met. With `; releases: hold` at the end, the label `hold` stops counting then. A
+line that can't be read keeps the issue waiting, and the report says why.
+
 ## Reviews
 
 For the repos in the control repo's `AIQ_REVIEW_REPOS`, the watcher (`watch.yml`, every 10 minutes) also
