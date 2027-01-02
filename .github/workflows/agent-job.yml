@@ -441,6 +441,13 @@ jobs:
       - name: Later tokens from the broker too
         if: steps.target.outputs.app == 'broker'
         run: node "$AIQ_HOME/bin/broker-token.mjs" --install
+      # A step of its own: the wrapper that --install adds is on PATH only from here.
+      - name: Check gh
+        id: gh_check
+        if: steps.target.outputs.app == 'broker'
+        env:
+          GH_TOKEN: ${{ steps.broker.outputs.token }}
+        run: bash "$AIQ_HOME/bin/check-gh.sh" "$TARGET_REPO"
 
       # Same credentials as the agent's own push. Not in a review: that one must not be able to push.
       - name: Check push access
@@ -535,7 +542,7 @@ jobs:
           EXPLAIN: ${{ inputs.explain_needs_human && inputs.review_sha == '' }}
           AGENT: ${{ steps.spec.outputs.agent }}
           SETUP_ERROR: >-
-            ${{ steps.broker.outputs.error || steps.spec.outputs.error || steps.push.outputs.error || steps.agent.outputs.error
+            ${{ steps.broker.outputs.error || steps.gh_check.outputs.error || steps.spec.outputs.error || steps.push.outputs.error || steps.agent.outputs.error
             || (steps.app.outcome == 'failure' || steps.app_read.outcome == 'failure') && 'no GitHub App token for the target repo: is the App installed on it?'
             || (steps.checkout.outcome == 'failure' || steps.clone.outcome == 'failure') && 'could not check out the target repo: does this runner have access to it?'
             || '' }}

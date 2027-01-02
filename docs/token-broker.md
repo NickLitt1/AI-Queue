@@ -19,6 +19,8 @@ another computer, not another user on the agent host.
    The ticket names one repo.
 2. The agent job trades the ticket for a 1-hour token at `AIQ_BROKER_URL`. The job sets up
    `git` and `gh` to do the same when the token runs out, so long jobs keep working on any runner.
+   It then tries `gh` once. If that fails, for example because the runner has a `gh` wrapper of its own that
+   clashes with this one, the job stops before the agent starts.
 3. The first trade moves the board item to Running.
 4. The last job, on the control runner, ends the ticket and sets the final column.
 

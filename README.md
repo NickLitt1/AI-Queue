@@ -53,6 +53,7 @@ comes later: [another repo, updates, reviews and auto-merge](docs/setup-with-ai.
 | `bin/setup-board.mjs` | Creates or checks the Projects board and its `Agent` field |
 | `bin/checkout-target.sh` | The job's worktree of the target repo, from the per-host git cache (host login) |
 | `bin/deps-cache.sh` | Per-host `node_modules` cache keyed by lockfile |
+| `bin/check-gh.sh` | With a token broker, before the agent: stops the job when `gh` doesn't work on this runner |
 | `bin/check-push.sh` | Before the agent: stops the job when this runner can't push to the target repo |
 | `bin/keep-unpushed.sh`, `bin/scan-commits.mjs`, `bin/keep-transcript.sh` | After it: save commits that weren't pushed; keep the transcript on the runner when its upload fails |
 | `bin/cleanup.sh` | End-of-job cleanup; prunes old cache entries and agent sessions |
