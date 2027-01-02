@@ -270,7 +270,8 @@ Starts after: #12 closed; releases: hold
   the line's author can manage issues or is in `labelers`.
 
 A line that starts this way but can't be read keeps the issue waiting, and the report says why: `After #12
-ships`, for example, or an issue in another repo.
+ships`, for example, or an issue in another repo. A line of its own counts in a code block too, so write an
+example in `backticks`.
 
 ## Reviews
 

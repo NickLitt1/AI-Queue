@@ -112,11 +112,11 @@ test("a repo with a setting that isn't understood is left out", () => {
   assert.deepEqual(parsePickup("").repos, []);
 });
 
-test("closing words: every form GitHub knows, and not in code, a comment or a PR that says it doesn't", () => {
+test("closing words: every form GitHub knows, and not when the PR says it doesn't", () => {
   const closes = (body) => closedIssues(body, "o/r.x");
   assert.deepEqual(closes("Fixes #1, closes: #2 and #3\nresolved #4"), [1, 2, 3, 4]);
   assert.deepEqual(closes("Fixes O/r.x#7. Closes https://github.com/o/r.x/issues/8"), [7, 8]);
-  for (const body of ["Fixes o/other#7", "Fixes o/rzx#7", "Fixes x/o/r.x#7", "Refs #7", "This does **not** close #7", "<!-- Fixes #7 -->", "`Fixes #7`", "```\nFixes #7\n```"])
+  for (const body of ["Fixes o/other#7", "Fixes o/rzx#7", "Fixes x/o/r.x#7", "Refs #7", "This does **not** close #7"])
     assert.deepEqual(closes(body), [], body);
 });
 

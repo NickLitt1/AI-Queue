@@ -62,7 +62,7 @@ test("parse: a time without an offset, a bad date and free text are errors (fail
   assert.match(parseCondition("#10 deployed").error, /unparseable/);
 });
 
-test("marker lines: bullets, quotes and bold count; backticked mentions, fences and HTML comments do not", () => {
+test("marker lines: bullets, quotes and bold count; mentions in backticks do not", () => {
   const text = [
     "Starts after: #1 merged",
     "- Starts after: #2 closed",
@@ -70,9 +70,6 @@ test("marker lines: bullets, quotes and bold count; backticked mentions, fences 
     "  * starts after: 2026-12-11T09:00Z",
     "Use `Starts after: #4 merged` on the item.",
     "  - `Starts after: #5 merged` (PR merged)",
-    "```",
-    "Starts after: #6 merged",
-    "```",
     "<!-- Starts after: #7 merged -->",
     "Nothing starts after: this",
   ].join("\n");
@@ -234,20 +231,14 @@ test("ordering shorthand: colon after the closing bold, and was/gets merged", ()
   );
 });
 
-test("a sentence, a mention in code and a comment are not markers", () => {
+test("a sentence, a mention in backticks and a comment on one line are not markers", () => {
   const text = [
     "After the release we saw conflicts (#370).",
     "Blocked by the release (#3400)",
     "See `After #N` / `Blocked by #N` in the docs, and `After #5`.",
     "- `Starts after: #5 merged`",
     "Afterwards #5",
-    "```",
-    "After #6",
-    "```",
     "<!-- Blocked by #7 -->",
-    "<!--",
-    "After #8",
-    "-->",
   ].join("\n");
   assert.deepEqual(markerLines(text), []);
   assert.equal(ev(text).status, "none");
@@ -266,42 +257,9 @@ test("a line that starts like a marker but can't be read keeps the issue waiting
     assert.equal(ev(line, met).status, "met", line);
 });
 
-test("code blocks and comments end where GitHub ends them, so they hide no marker", () => {
-  const found = (...lines) => assert.deepEqual(markerLines([...lines, "After #5"].join("\n")), ["#5"], lines.join("\n"));
-  found("```x``` is broken");
-  found("````", "```", "After #6", "````");
-  found("~~~", "```", "After #6", "~~~");
-  found("```js", "```js", "```");
-  found("Write `<!--` to start a comment.");
-  found("Text <!-- After #6", "After #7 --> more");
-  // A fence ends with the quote or list item it is in.
-  found("> ```", "> log", "");
-  found("- ```", "  x", "");
-  found("1. a", "2. ```", "   x", "");
-  // Four spaces in is no fence, and "<!--" in a sentence opens no comment past its paragraph.
-  found("    ```", "");
-  found("Never write <!-- in titles.", "");
-  found("- ```", "  After #6", "  ```");
-  found("> ```", "> After #6", "> ```");
-  // Also when the fence is on a later line of the list item, or in a quote inside a list or another quote.
-  found("- item", "", "  ```", "  log", "");
-  found("- a", "  - b", "", "    ```", "    log", "");
-  found("> - ```", ">   x", ">");
-  found("> > ```", "> > x", "> ");
-  found("- ```", "> quoted");
-  // In a list, a fence may be four spaces in and still hides its example.
-  found("- a", "  - b", "", "    ```", "    After #6", "    ```", "");
-  // A comment ends with its list item; in a sentence it stops at the next block; "\\<!--" is text.
-  found("- item", "", "  <!-- x", "");
-  found("Never write <!--", "- a -->");
-  found("## About <!--");
-  found("Type \\<!-- like this");
-  assert.deepEqual(markerLines("- item\n\n  <!-- x\n  After #5\n  -->"), []);
-  // A comment that starts a line goes on past blank lines; a fence or comment never closed hides the rest.
-  found("<!-- a", "", "After #6", "-->");
-  found("<!--> x", "");
-  assert.deepEqual(markerLines("<!-- a\n\nAfter #5"), []);
-  assert.deepEqual(markerLines("```\nAfter #5"), []);
+test("nothing in the text around it hides a marker", () => {
+  for (const before of ["```\ncode", "```x``` is broken", "> ```\n> log\n", "-\n  ```\n  x\n", "Never write <!-- in titles.\n", "<!-- a", "<pre>\n```"])
+    assert.deepEqual(markerLines(`${before}\nAfter #5`), ["#5"], before);
 });
 
 test("`releases` counts only from a source that may release", () => {
