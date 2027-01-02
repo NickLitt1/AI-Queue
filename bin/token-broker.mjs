@@ -6,7 +6,7 @@
 //
 // Two doors:
 //   the unix socket `socket`   POST /grant, POST /revoke: only the control runner can open it (file mode)
-//   the address `listen`       POST /token {ticket, repo?} -> {token, login, repo}, GET /health: for agents
+//   the address `listen`       POST /token {ticket, repo?, permissions?} -> {token, login, repo, permissions}, GET /health: for agents
 // A ticket is made per job by the control runner, names one repo, and ends with the job. Only its hash
 // is kept. Each token is minted by runner/git-credential-app.mjs, which refuses one that GitHub
 // made wider than asked.
@@ -102,12 +102,12 @@ const serve = (routes) => http.createServer(async (req, res) => {
 
 const agents = serve({
   "GET /health": () => ({ ok: true }),
-  "POST /token": async ({ ticket, repo }) => {
-    const u = grants.use(ticket, repo);
+  "POST /token": async ({ ticket, repo, permissions }) => {
+    const u = grants.use(ticket, repo, permissions);
     const token = await mint(u);
     if (u.started) boardRunning(u.grant).catch((e) => log(`board: ${e.message}`));
     log(`token for ${u.repo} (${u.grant.mode})`);
-    return { token, login: u.app.login, repo: u.repo };
+    return { token, login: u.app.login, repo: u.repo, permissions: u.permissions };
   },
 });
 const control = serve({

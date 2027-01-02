@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Grants, parseConfig, UNUSED_MS } from "../lib/token-broker.mjs";
+import { Grants, narrow, parseConfig, UNUSED_MS } from "../lib/token-broker.mjs";
 import { startStub } from "./stub-github.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -106,6 +106,39 @@ test("other repos: refused, or read-only when the config lists them", async () =
   assert.match(no.stdout, /not in the broker's repos/);
   const not = await step("bin/broker-grant.mjs", ["grant", "--repo", "acme/web", "--allowed", "acme/api"]);
   assert.match(not.stdout, /not in allowed_repos/);
+});
+
+test("a tool can ask for fewer permissions, and never gets more than the job may have", async () => {
+  const ask = async (ticket, permissions, repo) => {
+    const r = await fetch(`${url}/token`, { method: "POST", body: JSON.stringify({ ticket, repo, permissions }) });
+    return { status: r.status, ...(await r.json()) };
+  };
+  const { ticket } = await grant();
+  const r = await ask(ticket, { contents: "read", pull_requests: "write", workflows: "write", actions: "read" });
+  assert.deepEqual(r.permissions, { contents: "read", pull_requests: "write", metadata: "read" });
+  assert.deepEqual(stub.tokens.get(r.token).permissions, r.permissions);
+  const all = await ask(ticket);
+  assert.deepEqual(all.permissions, { contents: "write", metadata: "read", pull_requests: "write", issues: "write" });
+  const docs = await ask(ticket, { contents: "write" }, "acme/docs");
+  assert.deepEqual(docs.permissions, { contents: "read", metadata: "read" }, "a read-only repo stays read-only");
+  const review = await grant("--review");
+  assert.deepEqual((await ask(review.ticket, { contents: "write" })).permissions, { contents: "read", metadata: "read" });
+
+  const before = stub.tokenRequests.length;
+  for (const bad of [{}, [], "contents", { contents: "admin" }, { "a b": "read" }, { contents: null }, { workflows: "write" }, { toString: "read" }]) {
+    const no = await ask(ticket, bad);
+    assert.equal(no.status, 403, JSON.stringify(bad));
+    assert.match(no.error, /^permissions: /);
+  }
+  assert.equal(stub.tokenRequests.length, before, "GitHub was not asked");
+});
+
+test("workflows: only when the App's list has it and the tool asks for it, or asks for nothing", () => {
+  const allowed = { contents: "write", metadata: "read", workflows: "write" };
+  assert.deepEqual(narrow(allowed, { contents: "write" }), { contents: "write", metadata: "read" });
+  assert.deepEqual(narrow(allowed, { contents: "write", workflows: "write" }), allowed);
+  assert.deepEqual(narrow(allowed, { contents: "write", workflows: "read" }), { contents: "write", metadata: "read" });
+  assert.deepEqual(narrow(allowed), allowed);
 });
 
 test("a review's ticket can't write, and its posting ticket can't push", async () => {
