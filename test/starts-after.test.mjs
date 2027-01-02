@@ -257,10 +257,12 @@ test("a line that starts like a marker but can't be read keeps the issue waiting
   const met = { 5: MERGED_PR };
   for (const line of [
     "Starts after the release", "After #5 merges", "after #5 merged, rerun it", "After #5, 2027-03-01", "Blocked by o/r#5",
-    "Blocked by https://github.com/o/r/issues/5", "Blocked by #5 (the API)", "After `#5` ships",
+    "Blocked by https://github.com/o/r/issues/5", "Blocked by #5 (the API)",
+    "Blocked by <https://github.com/o/r/issues/5>", "Blocked by (#5)", "Blocked by GH-5", "After `#5` ships",
   ]) assert.equal(ev(line, met).status, "problem", line);
   for (const line of ["Starts after #5", "## Starts after: #5", "- [ ] Starts after: #5 merged", "1) After #5", "After `#5`",
-    "Blocked by: **#5**", "Blocked by [#5](https://github.com/o/r/issues/5)", "Blocked by issues #5 and #5", "Blocked by: PRs #5", "*After* __#5__"])
+    "Blocked by: **#5**", "Blocked by [#5](https://github.com/o/r/issues/5)", "Blocked by issues #5 and #5", "Blocked by: PRs #5", "*After* __#5__",
+    "Blocked by: _#5_", "Blocked by PR#5"])
     assert.equal(ev(line, met).status, "met", line);
 });
 
@@ -281,6 +283,20 @@ test("code blocks and comments end where GitHub ends them, so they hide no marke
   found("Never write <!-- in titles.", "");
   found("- ```", "  After #6", "  ```");
   found("> ```", "> After #6", "> ```");
+  // Also when the fence is on a later line of the list item, or in a quote inside a list or another quote.
+  found("- item", "", "  ```", "  log", "");
+  found("- a", "  - b", "", "    ```", "    log", "");
+  found("> - ```", ">   x", ">");
+  found("> > ```", "> > x", "> ");
+  found("- ```", "> quoted");
+  // In a list, a fence may be four spaces in and still hides its example.
+  found("- a", "  - b", "", "    ```", "    After #6", "    ```", "");
+  // A comment ends with its list item; in a sentence it stops at the next block; "\\<!--" is text.
+  found("- item", "", "  <!-- x", "");
+  found("Never write <!--", "- a -->");
+  found("## About <!--");
+  found("Type \\<!-- like this");
+  assert.deepEqual(markerLines("- item\n\n  <!-- x\n  After #5\n  -->"), []);
   // A comment that starts a line goes on past blank lines; a fence or comment never closed hides the rest.
   found("<!-- a", "", "After #6", "-->");
   found("<!--> x", "");
