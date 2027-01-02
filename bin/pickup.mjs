@@ -40,6 +40,20 @@ function stateOf(repo, n) {
   return /HTTP 404/.test(r.stderr) ? { missing: true } : { error: ghFailure(r, `#${n}`) };
 }
 
+/** Whether someone can manage a repo's issues (triage access or more). Asked once per person. */
+function managerOf(repo) {
+  const known = new Map();
+  return (login) => {
+    if (!known.has(login)) {
+      const r = runGh(["gh"], ["api", `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, "--jq", ".user.permissions.triage == true"]);
+      // 404: no such account any more.
+      if (r.status !== 0 && !/HTTP 404/.test(r.stderr)) throw new Error(ghFailure(r, `can't read what ${login} may do`));
+      known.set(login, r.status === 0 && r.stdout.trim() === "true");
+    }
+    return known.get(login);
+  };
+}
+
 const rows = [];
 function row(repo, issue, what, why) {
   rows.push([`${repo}#${issue.number}`, what, why]);
@@ -59,9 +73,10 @@ try {
 for (const { repo, cfg } of titles ? repos : []) {
   try {
     const issues = api(`repos/${repo}/issues?state=open&labels=${encodeURIComponent(cfg.label)}&per_page=100`,
-      ".[] | select(.pull_request == null) | {number, body, labels: [.labels[].name]} | @json");
+      ".[] | select(.pull_request == null) | {number, body, user: {login: .user.login}, labels: [.labels[].name]} | @json");
     let room = cfg.max - jobsOf(titles, repo);
     const seen = new Map();
+    const manages = managerOf(repo);
     for (const issue of inOrder(issues, cfg)) {
       const byLabel = waitsByLabel(issue, cfg);
       if (byLabel) {
@@ -72,8 +87,8 @@ for (const { repo, cfg } of titles ? repos : []) {
       try {
         const timeline = api(`repos/${repo}/issues/${issue.number}/timeline?per_page=100`,
           '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "commented" or .event == "cross-referenced") | @json');
-        for (const n of gateRefs(startsAfter(issue, timeline))) if (!seen.has(n)) seen.set(n, stateOf(repo, n));
-        d = decidePickup({ repo, cfg, issue, timeline, titles, lookup: (n) => seen.get(n) });
+        for (const n of gateRefs(startsAfter({ issue, timeline, cfg, manages }))) if (!seen.has(n)) seen.set(n, stateOf(repo, n));
+        d = decidePickup({ repo, cfg, issue, timeline, titles, manages, lookup: (n) => seen.get(n) });
       } catch (e) {
         warn(`${repo}#${issue.number}: ${e.message}`);
         continue;

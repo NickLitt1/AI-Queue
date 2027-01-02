@@ -241,24 +241,36 @@ A repo that isn't in `--repos` is never read. Settings per repo, all optional:
 
 A repo with a setting that isn't understood is left out, with a warning.
 
-**A person approves each issue.** The label counts only when a person added it. A queue that approves what
-its own jobs find keeps itself busy: each fix is checked, and the check files the next issue. `labelers`
-lets one bot's label count, for example one that copies approvals from elsewhere. An agent that uses a
-person's own login can't be told apart from that person, so give agents an App.
+**A person approves each issue.** The label counts only when someone who can manage the repo's issues added
+it (GitHub's triage role or more). An issue form that sets the label itself approves nothing, unless such a
+person opened the issue. A queue that approves what its own jobs find keeps itself busy: each fix is checked,
+and the check files the next issue. `labelers` lets one bot's label count, for example one that copies
+approvals from elsewhere. An agent that uses a person's own login can't be told apart from that person, so
+give agents an App.
 
-An approved issue waits when a job is running for it, when an open PR says it closes it, or when such a PR
-was merged after the label was added. To have more done after a merge, take the label off and add it again.
+An approved issue waits when a job is running for it, when an open PR says it closes it (`Fixes #12`), or when
+such a PR was merged after the label was added. To have more done after a merge, take the label off and add
+it again. A PR linked by hand, in GitHub's Development box, doesn't count: write it in the PR.
 
-**Order.** A line of its own in the issue, or in a comment by someone who can change the repo:
+**Order.** A line of its own in the issue, or in a comment by a bot or someone who can manage issues:
 
 ```
-Starts after: #12 merged
-Starts after: #12 closed, 2026-12-11T09:00-05:00
-After #12
+Starts after: #12
+Starts after: #12 merged, 2026-12-11T09:00-05:00
+After #12 and #15
+Blocked by #12
+Starts after: #12 closed; releases: hold
 ```
 
-All conditions have to be met. With `; releases: hold` at the end, the label `hold` stops counting then. A
-line that can't be read keeps the issue waiting, and the report says why.
+- `#12 merged` waits until PR #12 is merged, `#12 closed` until issue or PR #12 is closed. `#12` alone, or
+  `#12 done`, takes whichever fits: a PR merged, an issue closed.
+- A time needs its offset from UTC: `Z` or `-05:00`.
+- All conditions have to be met, on all lines.
+- `releases: hold` at the end: once they are met, the label `hold` stops counting. It works only when
+  the line's author can manage issues or is in `labelers`.
+
+A line that starts this way but can't be read keeps the issue waiting, and the report says why: `After #12
+ships`, for example, or an issue in another repo.
 
 ## Reviews
 

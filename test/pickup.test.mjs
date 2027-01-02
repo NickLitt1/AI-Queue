@@ -6,22 +6,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { scanClosingKeywords } from "../lib/close-keywords.mjs";
+import { closedIssues } from "../lib/close-keywords.mjs";
 import { decidePickup, hasRun, inOrder, jobsOf, parsePickup, pickupJobId } from "../lib/pickup.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const T = (h) => `2026-05-01T${String(h).padStart(2, "0")}:00:00Z`;
 const person = { login: "ann", type: "User" };
+const outsider = { login: "eve", type: "User" };
 const bot = { login: "my-app[bot]", type: "Bot" };
 const labeled = (h, actor = person, name = "ai:ready", event = "labeled") => ({ event, created_at: T(h), actor, label: { name } });
 const pr = (number, body, { state = "closed", merged = null, repo = "o/r" } = {}) => ({
   event: "cross-referenced",
   source: { issue: { number, state, body, repository: { full_name: repo }, pull_request: { merged_at: merged } } },
 });
-const comment = (body, author_association = "OWNER") => ({ event: "commented", body, author_association, user: person });
+const comment = (body, user = person) => ({ event: "commented", body, user });
 const cfg = (set = {}) => parsePickup(JSON.stringify({ "o/r": set })).repos[0].cfg;
-const decide = ({ set, labels = ["ai:ready"], body = "", timeline = [labeled(1)], titles = [], refs = {}, now = new Date(T(12)) } = {}) =>
-  decidePickup({ repo: "o/r", cfg: cfg(set), issue: { number: 7, body, labels }, timeline, titles, lookup: (n) => refs[n], now });
+const decide = ({ set, labels = ["ai:ready"], body = "", author = person, timeline = [labeled(1)], titles = [], refs = {}, now = new Date(T(12)) } = {}) =>
+  decidePickup({ repo: "o/r", cfg: cfg(set), issue: { number: 7, body, labels, user: author }, timeline, titles, manages: (l) => l === "ann", lookup: (n) => refs[n], now });
 
 test("starts on a person's label, not on one a bot added", () => {
   assert.deepEqual(decide(), { start: pickupJobId(7, T(1)), by: "ann" });
@@ -31,6 +32,8 @@ test("starts on a person's label, not on one a bot added", () => {
   assert.equal(decide({ timeline: [labeled(1, bot), labeled(2, bot, "ai:ready", "unlabeled"), labeled(3)] }).by, "ann");
   assert.match(decide({ timeline: [] }).wait, /can't tell who added/);
   assert.match(decide({ timeline: [labeled(1), labeled(2, person, "ai:ready", "unlabeled")] }).wait, /can't tell/);
+  // An issue form adds its labels in the name of whoever opens the issue.
+  assert.match(decide({ timeline: [labeled(1, outsider)] }).wait, /added by eve, who can't manage issues here/);
   // A repo may trust one bot by name; any other stays refused.
   assert.equal(decide({ set: { labelers: ["My-App[bot]"] }, timeline: [labeled(1, bot)] }).by, "my-app[bot]");
   assert.match(decide({ set: { labelers: ["other[bot]"] }, timeline: [labeled(1, bot)] }).wait, /not by a person/);
@@ -71,11 +74,18 @@ test("waits for what it starts after, and says what", () => {
   assert.ok(decide({ body, refs: { 5: merged } }).start);
   // In a comment: only from someone who can change the repo.
   assert.match(decide({ timeline: [labeled(1), comment("After #5")], refs: { 5: open } }).wait, /#5 still open/);
-  assert.ok(decide({ timeline: [labeled(1), comment("After #5", "NONE")], refs: { 5: open } }).start);
+  assert.ok(decide({ timeline: [labeled(1), comment("After #5", outsider)], refs: { 5: open } }).start);
+  // A bot's comment can make it wait, but not lift a hold.
+  assert.match(decide({ timeline: [labeled(1), comment("After #5", bot)], refs: { 5: open } }).wait, /#5 still open/);
+  assert.match(decide({ timeline: [labeled(1), comment("After #5; releases: hold", bot)], labels: ["ai:ready", "hold"], refs: { 5: merged } }).wait, /label hold/);
+  // An outsider's own issue may ask to wait.
+  assert.match(decide({ body, author: outsider, refs: { 5: open } }).wait, /#5 still open/);
   // `releases: hold` lifts that one label, once the wait is over.
   const lifts = { body: `${body}; releases: hold`, labels: ["ai:ready", "hold"] };
   assert.match(decide({ ...lifts, refs: { 5: open } }).wait, /#5 still open/);
   assert.ok(decide({ ...lifts, refs: { 5: merged } }).start);
+  assert.match(decide({ ...lifts, author: outsider, refs: { 5: merged } }).wait, /label hold/);
+  assert.ok(decide({ ...lifts, author: outsider, timeline: [labeled(1), comment(lifts.body)], refs: { 5: merged } }).start);
   assert.match(decide({ body, labels: ["ai:ready", "hold"], refs: { 5: merged } }).wait, /label hold/);
   assert.match(decide({ ...lifts, labels: ["ai:ready", "hold", "blocked"], refs: { 5: merged } }).wait, /label hold, blocked/);
 });
@@ -85,6 +95,8 @@ test("order: the priority labels, then the oldest; jobs are counted per repo, wi
   assert.deepEqual(inOrder([it(4), it(3, "P2"), it(2), it(9, "P1", "P2")], { priority: ["p1", "P2"] }).map((i) => i.number), [9, 3, 2, 4]);
   const titles = ["ship o/r #1 [agent=auto]", "agent O/R [agent=claude]", "review o/r PR #2 round 1", "ship o/r2 #1", "watch"];
   assert.equal(jobsOf(titles, "o/r"), 2);
+  // A skill may be called review.
+  assert.equal(jobsOf(["review o/r #7 [agent=auto]", "review o/r PR #7 [agent=auto]"], "o/r"), 2);
   assert.equal(hasRun(titles, "o/r", 1), true);
 });
 
@@ -100,10 +112,12 @@ test("a repo with a setting that isn't understood is left out", () => {
   assert.deepEqual(parsePickup("").repos, []);
 });
 
-test("closing words: every form GitHub knows, several issues, and not when the PR says it doesn't", () => {
-  assert.deepEqual(scanClosingKeywords("Fixes #1, closes: #2 and #3\nresolved #4").closes, [1, 2, 3, 4]);
-  const r = scanClosingKeywords("This does **not** close #5. Refs #6.");
-  assert.deepEqual([r.closes, r.negated], [[], [5]]);
+test("closing words: every form GitHub knows, and not in code, a comment or a PR that says it doesn't", () => {
+  const closes = (body) => closedIssues(body, "o/r.x");
+  assert.deepEqual(closes("Fixes #1, closes: #2 and #3\nresolved #4"), [1, 2, 3, 4]);
+  assert.deepEqual(closes("Fixes O/r.x#7. Closes https://github.com/o/r.x/issues/8"), [7, 8]);
+  for (const body of ["Fixes o/other#7", "Fixes o/rzx#7", "Fixes x/o/r.x#7", "Refs #7", "This does **not** close #7", "<!-- Fixes #7 -->", "`Fixes #7`", "```\nFixes #7\n```"])
+    assert.deepEqual(closes(body), [], body);
 });
 
 /** A fake `gh` on PATH: api paths from `routes`, 404 for the rest; every call is recorded. */
@@ -126,8 +140,8 @@ for(const x of r[k])console.log(JSON.stringify(x));
   const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
   return { ...r, calls: read(log).split("\n").filter(Boolean), summary: read(path.join(dir, "sum.md")) };
 }
-const runs = { "repos/o/ops/actions/runs?status=": [] };
-const issues = (...list) => ({ "repos/o/r/issues?": list.map(([number, ...labels]) => ({ number, body: "", labels: ["ai:ready", ...labels] })) });
+const runs = { "repos/o/ops/actions/runs?status=": [], "repos/o/r/collaborators/ann/permission": [true], "repos/o/r/collaborators/eve/permission": [false] };
+const issues = (...list) => ({ "repos/o/r/issues?": list.map(([number, ...labels]) => ({ number, body: "", user: { login: "ann" }, labels: ["ai:ready", ...labels] })) });
 
 test("the command reports, keeps to `max`, and only ever reads", () => {
   const r = pickup({ ...runs, ...issues([1], [2, "P0"], [3, "hold-x"]), "repos/o/r/issues/1/": [labeled(1)], "repos/o/r/issues/2/": [labeled(1)] }, { "o/r": { priority: ["P0"] } });
@@ -151,4 +165,10 @@ test("what can't be read starts nothing and fails the run", () => {
   assert.equal(one.status, 1);
   assert.match(one.stdout, /::warning title=pickup::o\/r#1/);
   assert.match(one.stdout, /o\/r#2: would start/);
+  const who = (permission) => pickup({ ...runs, ...permission, ...issues([1]), "repos/o/r/issues/1/": [labeled(1, { login: "zoe", type: "User" })] }, { "o/r": {} });
+  const unknown = who({ "repos/o/r/collaborators/zoe/permission": "down" });
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stdout, /can't read what zoe may do/);
+  // No such account any more.
+  assert.match(who({}).stdout, /o\/r#1: waits: ai:ready was added by zoe, who can't manage issues here/);
 });

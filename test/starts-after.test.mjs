@@ -10,7 +10,13 @@ import {
 } from "../lib/starts-after.mjs";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
-const body = (text) => [{ source: "body", text }];
+const body = (text) => [{ source: "body", text, mayRelease: true }];
+/** The conditions of a text whose markers all parse. */
+const waitsFor = (text) => text.split("\n").flatMap((line) => {
+  const g = parseStartsAfter(body(line));
+  assert.deepEqual(g.problems, []);
+  return g.conditions.map((c) => c.text);
+});
 const OPEN_PR = { state: "open", isPr: true, merged: false };
 const MERGED_PR = { state: "closed", isPr: true, merged: true };
 const CLOSED_PR = { state: "closed", isPr: true, merged: false };
@@ -52,7 +58,7 @@ test("parse: a time without an offset, a bad date and free text are errors (fail
   assert.match(parseCondition("2026-12-11").error, /needs an offset/);
   assert.match(parseCondition("2026-13-45T09:00Z").error, /not a valid time/);
   assert.match(parseCondition("when the release lands").error, /unparseable/);
-  assert.match(parseCondition("#10").error, /unparseable/);
+  assert.match(parseCondition("2026-02-30T00:00Z").error, /not a valid time/);
   assert.match(parseCondition("#10 deployed").error, /unparseable/);
 });
 
@@ -198,12 +204,8 @@ test("ordering shorthand: `After #N` / `Blocked by #N` lines are `#N done` gates
     "> blocked by: issue #14 & #15",
     "After #16 merged and #17 is closed",
   ].join("\n");
-  assert.deepEqual(markerLines(text), [
-    "#3884 done",
-    "#3883 done, #3886 done",
-    "#12 done, #13 done",
-    "#14 done, #15 done",
-    "#16 merged, #17 closed",
+  assert.deepEqual(waitsFor(text), [
+    "#3884 done", "#3883 done", "#3886 done", "#12 done", "#13 done", "#14 done", "#15 done", "#16 merged", "#17 closed",
   ]);
   const g = parseStartsAfter(body("After #2"), { self: 1 });
   assert.equal(g.present, true);
@@ -219,7 +221,7 @@ test("ordering shorthand: `After #N` / `Blocked by #N` lines are `#N done` gates
 
 test("ordering shorthand: colon after the closing bold, and was/gets merged", () => {
   assert.deepEqual(
-    markerLines(
+    waitsFor(
       [
         "**Blocked by**: #12",
         "**After**: #13",
@@ -228,28 +230,56 @@ test("ordering shorthand: colon after the closing bold, and was/gets merged", ()
         "After #5 was merged and #6 gets closed",
       ].join("\n"),
     ),
-    ["#12 done", "#13 done", "#14 done", "#15 done", "#5 merged, #6 closed"],
+    ["#12 done", "#13 done", "#14 done", "#15 done", "#5 merged", "#6 closed"],
   );
 });
 
-test("ordering shorthand is prose, not a marker, unless the line is only refs", () => {
+test("a sentence, a mention in code and a comment are not markers", () => {
   const text = [
-    "After #370 shipped we saw conflicts.",
-    "after #12 merged, rerun it",
+    "After the release we saw conflicts (#370).",
     "Blocked by the release (#3400)",
-    "See `After #N` / `Blocked by #N` in the docs.",
+    "See `After #N` / `Blocked by #N` in the docs, and `After #5`.",
+    "- `Starts after: #5 merged`",
     "Afterwards #5",
     "```",
     "After #6",
     "```",
     "<!-- Blocked by #7 -->",
+    "<!--",
+    "After #8",
+    "-->",
   ].join("\n");
   assert.deepEqual(markerLines(text), []);
   assert.equal(ev(text).status, "none");
-  // Quoted in backticks: no gate.
-  const issue =
-    "1. **Ordering in the issue.** It honours an `After #N` / `Blocked by #N` line in the issue body.";
-  assert.equal(parseStartsAfter(body(issue)).present, false);
+});
+
+test("a line that starts like a marker but can't be read keeps the issue waiting", () => {
+  const met = { 5: MERGED_PR };
+  for (const line of [
+    "Starts after the release", "After #5 merges", "after #5 merged, rerun it", "After #5, 2027-03-01", "Blocked by o/r#5",
+    "Blocked by https://github.com/o/r/issues/5", "Blocked by #5 (the API)", "After `#5` ships",
+  ]) assert.equal(ev(line, met).status, "problem", line);
+  for (const line of ["Starts after #5", "## Starts after: #5", "- [ ] Starts after: #5 merged", "1) After #5", "After `#5`"])
+    assert.equal(ev(line, met).status, "met", line);
+});
+
+test("code blocks and comments end where GitHub ends them, so they hide no marker", () => {
+  const found = (...lines) => assert.deepEqual(markerLines([...lines, "After #5"].join("\n")), ["#5"], lines.join("\n"));
+  found("```x``` is broken");
+  found("````", "```", "After #6", "````");
+  found("~~~", "```", "After #6", "~~~");
+  found("```js", "```js", "```");
+  found("Write `<!--` to start a comment.");
+  found("Text <!-- After #6", "After #7 --> more");
+  // Still open: the rest of the text is code.
+  assert.deepEqual(markerLines("```\nAfter #5"), []);
+});
+
+test("`releases` counts only from a source that may release", () => {
+  const text = "Starts after: #5 merged; releases: hold";
+  const g = (mayRelease) => parseStartsAfter([{ source: "body", text, mayRelease }]);
+  assert.deepEqual([g(true).releases, g(false).releases], [["hold"], []]);
+  assert.equal(g(false).conditions.length, 1);
 });
 
 test("`#N done`: an issue waits until it closes; a PR until it merges", () => {
