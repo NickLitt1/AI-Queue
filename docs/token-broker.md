@@ -27,6 +27,11 @@ another computer, not another user on the agent host.
 - A ticket works for the job's repo only (plus `extra_repos`, if you list any), and only for repos in the
   broker's own list, whatever the workflow asks for. Unused, it ends after 25 hours. In use, it ends an hour after the
   job's time limit at the latest.
+- A tool in a job can ask for less than the job may have: `POST /token` with
+  `{"ticket": "...", "repo": "acme/web", "permissions": {"contents": "read", "pull_requests": "write"}}`.
+  The token gets those permissions, without any the job may not have, and the answer's `permissions` lists
+  what it got. Without `permissions` it gets all of the job's. This guards against mistakes, not against the
+  agent: it has the ticket, and can ask for the rest.
 - A review gets a read-only ticket, and a second one that can comment but not push.
 - To re-run a job, use **Re-run all jobs**: the old ticket has ended.
 
