@@ -217,6 +217,59 @@ To set up a Grok host, as the runner's user:
 
 Grok runs with `--trust`, so the repo's `AGENTS.md` / `CLAUDE.md`, permission rules and hooks load.
 
+## Issue pickup
+
+**Report only so far:** nothing runs it by itself, and it starts no jobs. `bin/pickup.mjs` prints which
+labelled issues could start a job now, and why each other one waits. It only reads, with the `gh` login of
+whoever runs it:
+
+```bash
+node bin/pickup.mjs --control OWNER/CONTROL-REPO \
+  --repos '{"OWNER/REPO": {"skill": "ship", "priority": ["urgent"], "max": 2}}'
+```
+
+A repo that isn't in `--repos` is never read. Settings per repo, all optional:
+
+| Setting | Default | What |
+|---|---|---|
+| `label` | `ai:ready` | The label that approves an issue for the queue |
+| `labelers` | none | Bots whose label counts too, by login (`my-app[bot]`) |
+| `hold` | `["blocked"]` | Labels that keep an issue waiting. `hold`, `hold-…`, `do-not-merge` and `ai-queue-off` always do |
+| `priority` | none | Labels that go first, most urgent first. Then the oldest issue |
+| `skill` | none | The repo's skill to run; without one the agent works the issue |
+| `max` | 1 | Most jobs at once for the repo. Reviews don't count |
+
+A repo with a setting that isn't understood is left out, with a warning.
+
+**A person approves each issue.** The label counts only when someone who can manage the repo's issues added
+it (GitHub's triage role or more). An issue form that sets the label itself approves nothing, unless such a
+person opened the issue. A queue that approves what its own jobs find keeps itself busy: each fix is checked,
+and the check files the next issue. `labelers` lets one bot's label count, for example one that copies
+approvals from elsewhere. An agent that uses a person's own login can't be told apart from that person, so
+give agents an App.
+
+An approved issue waits when a job is running for it, when an open PR says it closes it (`Fixes #12`), or when
+such a PR was merged after the label was added. To have more done after a merge, take the label off and add
+it again. A PR linked by hand, in GitHub's Development box, doesn't count: write it in the PR.
+
+**Order.** A line of its own in the issue, or in a comment by a bot or someone who can manage issues:
+
+```
+Starts after: #12
+Starts after: #12 merged, 2026-12-11T09:00-05:00
+After #12 and #15
+Blocked by #12
+```
+
+- `#12 merged` waits until PR #12 is merged, `#12 closed` until issue or PR #12 is closed. `#12` alone, or
+  `#12 done`, takes whichever fits: a PR merged, an issue closed.
+- A time needs its offset from UTC: `Z` or `-05:00`.
+- All conditions have to be met, on all lines.
+
+A line that starts this way but can't be read keeps the issue waiting, and the report says why: `After #12
+ships`, for example, or an issue in another repo. A line of its own counts in a code block or an
+HTML comment too, so write an example in `backticks`. No line lifts a hold label: that takes a person.
+
 ## Reviews
 
 For the repos in the control repo's `AIQ_REVIEW_REPOS`, the watcher (`watch.yml`, every 10 minutes) also
