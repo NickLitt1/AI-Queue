@@ -259,7 +259,8 @@ test("a line that starts like a marker but can't be read keeps the issue waiting
     "Starts after the release", "After #5 merges", "after #5 merged, rerun it", "After #5, 2027-03-01", "Blocked by o/r#5",
     "Blocked by https://github.com/o/r/issues/5", "Blocked by #5 (the API)", "After `#5` ships",
   ]) assert.equal(ev(line, met).status, "problem", line);
-  for (const line of ["Starts after #5", "## Starts after: #5", "- [ ] Starts after: #5 merged", "1) After #5", "After `#5`"])
+  for (const line of ["Starts after #5", "## Starts after: #5", "- [ ] Starts after: #5 merged", "1) After #5", "After `#5`",
+    "Blocked by: **#5**", "Blocked by [#5](https://github.com/o/r/issues/5)", "Blocked by issues #5 and #5", "Blocked by: PRs #5", "*After* __#5__"])
     assert.equal(ev(line, met).status, "met", line);
 });
 
@@ -271,7 +272,19 @@ test("code blocks and comments end where GitHub ends them, so they hide no marke
   found("```js", "```js", "```");
   found("Write `<!--` to start a comment.");
   found("Text <!-- After #6", "After #7 --> more");
-  // Still open: the rest of the text is code.
+  // A fence ends with the quote or list item it is in.
+  found("> ```", "> log", "");
+  found("- ```", "  x", "");
+  found("1. a", "2. ```", "   x", "");
+  // Four spaces in is no fence, and "<!--" in a sentence opens no comment past its paragraph.
+  found("    ```", "");
+  found("Never write <!-- in titles.", "");
+  found("- ```", "  After #6", "  ```");
+  found("> ```", "> After #6", "> ```");
+  // A comment that starts a line goes on past blank lines; a fence or comment never closed hides the rest.
+  found("<!-- a", "", "After #6", "-->");
+  found("<!--> x", "");
+  assert.deepEqual(markerLines("<!-- a\n\nAfter #5"), []);
   assert.deepEqual(markerLines("```\nAfter #5"), []);
 });
 
