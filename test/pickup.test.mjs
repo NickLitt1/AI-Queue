@@ -21,8 +21,8 @@ const pr = (number, body, { state = "closed", merged = null, repo = "o/r" } = {}
 });
 const comment = (body, user = person) => ({ event: "commented", body, user });
 const cfg = (set = {}) => parsePickup(JSON.stringify({ "o/r": set })).repos[0].cfg;
-const decide = ({ set, labels = ["ai:ready"], body = "", author = person, timeline = [labeled(1)], titles = [], refs = {}, now = new Date(T(12)) } = {}) =>
-  decidePickup({ repo: "o/r", cfg: cfg(set), issue: { number: 7, body, labels, user: author }, timeline, titles, manages: (l) => l === "ann", lookup: (n) => refs[n], now });
+const decide = ({ set, labels = ["ai:ready"], body = "", timeline = [labeled(1)], titles = [], refs = {}, now = new Date(T(12)) } = {}) =>
+  decidePickup({ repo: "o/r", cfg: cfg(set), issue: { number: 7, body, labels }, timeline, titles, manages: (l) => l === "ann", lookup: (n) => refs[n], now });
 
 test("starts on a person's label, not on one a bot added", () => {
   assert.deepEqual(decide(), { start: pickupJobId(7, T(1)), by: "ann" });
@@ -75,19 +75,10 @@ test("waits for what it starts after, and says what", () => {
   // In a comment: only from someone who can change the repo.
   assert.match(decide({ timeline: [labeled(1), comment("After #5")], refs: { 5: open } }).wait, /#5 still open/);
   assert.ok(decide({ timeline: [labeled(1), comment("After #5", outsider)], refs: { 5: open } }).start);
-  // A bot's comment can make it wait, but not lift a hold.
   assert.match(decide({ timeline: [labeled(1), comment("After #5", bot)], refs: { 5: open } }).wait, /#5 still open/);
-  assert.match(decide({ timeline: [labeled(1), comment("After #5; releases: hold", bot)], labels: ["ai:ready", "hold"], refs: { 5: merged } }).wait, /label hold/);
-  // An outsider's own issue may ask to wait.
-  assert.match(decide({ body, author: outsider, refs: { 5: open } }).wait, /#5 still open/);
-  // `releases: hold` lifts that one label, once the wait is over.
-  const lifts = { body: `${body}; releases: hold`, labels: ["ai:ready", "hold"] };
-  assert.match(decide({ ...lifts, refs: { 5: open } }).wait, /#5 still open/);
-  assert.ok(decide({ ...lifts, refs: { 5: merged } }).start);
-  assert.match(decide({ ...lifts, author: outsider, refs: { 5: merged } }).wait, /label hold/);
-  assert.ok(decide({ ...lifts, author: outsider, timeline: [labeled(1), comment(lifts.body)], refs: { 5: merged } }).start);
+  // No line lifts a hold.
   assert.match(decide({ body, labels: ["ai:ready", "hold"], refs: { 5: merged } }).wait, /label hold/);
-  assert.match(decide({ ...lifts, labels: ["ai:ready", "hold", "blocked"], refs: { 5: merged } }).wait, /label hold, blocked/);
+  assert.match(decide({ body: `${body}; releases: hold`, refs: { 5: merged } }).wait, /unparseable/);
 });
 
 test("order: the priority labels, then the oldest; jobs are counted per repo, without reviews", () => {
@@ -141,7 +132,7 @@ for(const x of r[k])console.log(JSON.stringify(x));
   return { ...r, calls: read(log).split("\n").filter(Boolean), summary: read(path.join(dir, "sum.md")) };
 }
 const runs = { "repos/o/ops/actions/runs?status=": [], "repos/o/r/collaborators/ann/permission": [true], "repos/o/r/collaborators/eve/permission": [false] };
-const issues = (...list) => ({ "repos/o/r/issues?": list.map(([number, ...labels]) => ({ number, body: "", user: { login: "ann" }, labels: ["ai:ready", ...labels] })) });
+const issues = (...list) => ({ "repos/o/r/issues?": list.map(([number, ...labels]) => ({ number, body: "", labels: ["ai:ready", ...labels] })) });
 
 test("the command reports, keeps to `max`, and only ever reads", () => {
   const r = pickup({ ...runs, ...issues([1], [2, "P0"], [3, "hold-x"]), "repos/o/r/issues/1/": [labeled(1)], "repos/o/r/issues/2/": [labeled(1)] }, { "o/r": { priority: ["P0"] } });

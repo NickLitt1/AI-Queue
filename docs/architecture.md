@@ -259,19 +259,16 @@ Starts after: #12
 Starts after: #12 merged, 2026-12-11T09:00-05:00
 After #12 and #15
 Blocked by #12
-Starts after: #12 closed; releases: hold
 ```
 
 - `#12 merged` waits until PR #12 is merged, `#12 closed` until issue or PR #12 is closed. `#12` alone, or
   `#12 done`, takes whichever fits: a PR merged, an issue closed.
 - A time needs its offset from UTC: `Z` or `-05:00`.
 - All conditions have to be met, on all lines.
-- `releases: hold` at the end: once they are met, the label `hold` stops counting. It works only when
-  the line's author can manage issues or is in `labelers`.
 
 A line that starts this way but can't be read keeps the issue waiting, and the report says why: `After #12
-ships`, for example, or an issue in another repo. A line of its own counts in a code block too, so write an
-example in `backticks`.
+ships`, for example, or an issue in another repo. A line of its own counts in a code block or an
+HTML comment too, so write an example in `backticks`. No line lifts a hold label: that takes a person.
 
 ## Reviews
 

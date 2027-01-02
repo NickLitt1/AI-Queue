@@ -10,7 +10,7 @@ import {
 } from "../lib/starts-after.mjs";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
-const body = (text) => [{ source: "body", text, mayRelease: true }];
+const body = (text) => [text];
 /** The conditions of a text whose markers all parse. */
 const waitsFor = (text) => text.split("\n").flatMap((line) => {
   const g = parseStartsAfter(body(line));
@@ -81,23 +81,16 @@ test("marker lines: bullets, quotes and bold count; mentions in backticks do not
   ]);
 });
 
-test("several conditions on a line, and several lines and sources, are ANDed", () => {
+test("several conditions on a line, and several lines and texts, are ANDed", () => {
   const g = parseStartsAfter([
-    {
-      source: "body",
-      text: "Starts after: #10 merged, #11 closed and 2026-12-11T09:00-05:00",
-    },
-    {
-      source: "comment 5",
-      text: "Starts after: #12 closed\nStarts after: #10 merged",
-    },
+    "Starts after: #10 merged, #11 closed and 2026-12-11T09:00-05:00",
+    "Starts after: #12 closed\nStarts after: #10 merged",
   ]);
   assert.equal(g.present, true);
   assert.deepEqual(
     g.conditions.map((c) => c.text),
     ["#10 merged", "#11 closed", "2026-12-11T09:00-05:00", "#12 closed"],
   );
-  assert.deepEqual(g.sources, ["body", "comment 5"]);
   assert.deepEqual(gateRefs(g), [10, 11, 12]);
   assert.deepEqual(g.problems, []);
 });
@@ -148,23 +141,6 @@ test("time: waiting before, met at and after (offset honoured)", () => {
     ev(text, {}, new Date("2026-12-11T13:00:00Z")).text,
     /not before 2026-12-11T14:00:00.000Z/,
   );
-});
-
-test("releases: hold is parsed; any other label is a problem (an unrelated hold is never lifted)", () => {
-  const g = parseStartsAfter(body("Starts after: #10 merged; releases: hold"));
-  assert.deepEqual(g.releases, ["hold"]);
-  assert.deepEqual(g.problems, []);
-  assert.deepEqual(
-    parseStartsAfter(body("Starts after: #10 merged")).releases,
-    [],
-  );
-  const bad = ev("Starts after: #10 merged; releases: blocked", {
-    10: MERGED_PR,
-  });
-  assert.equal(bad.status, "problem");
-  assert.match(bad.text, /not releasable/);
-  const junk = ev("Starts after: #10 merged; whenever", { 10: MERGED_PR });
-  assert.equal(junk.status, "problem");
 });
 
 test("fail closed: unparseable marker, missing ref, self-reference, empty marker", () => {
@@ -260,13 +236,6 @@ test("a line that starts like a marker but can't be read keeps the issue waiting
 test("nothing in the text around it hides a marker", () => {
   for (const before of ["```\ncode", "```x``` is broken", "> ```\n> log\n", "-\n  ```\n  x\n", "Never write <!-- in titles.\n", "<!-- a", "<pre>\n```"])
     assert.deepEqual(markerLines(`${before}\nAfter #5`), ["#5"], before);
-});
-
-test("`releases` counts only from a source that may release", () => {
-  const text = "Starts after: #5 merged; releases: hold";
-  const g = (mayRelease) => parseStartsAfter([{ source: "body", text, mayRelease }]);
-  assert.deepEqual([g(true).releases, g(false).releases], [["hold"], []]);
-  assert.equal(g(false).conditions.length, 1);
 });
 
 test("`#N done`: an issue waits until it closes; a PR until it merges", () => {

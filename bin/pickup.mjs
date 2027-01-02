@@ -73,7 +73,7 @@ try {
 for (const { repo, cfg } of titles ? repos : []) {
   try {
     const issues = api(`repos/${repo}/issues?state=open&labels=${encodeURIComponent(cfg.label)}&per_page=100`,
-      ".[] | select(.pull_request == null) | {number, body, user: {login: .user.login}, labels: [.labels[].name]} | @json");
+      ".[] | select(.pull_request == null) | {number, body, labels: [.labels[].name]} | @json");
     let room = cfg.max - jobsOf(titles, repo);
     const seen = new Map();
     const manages = managerOf(repo);
